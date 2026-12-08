@@ -51,7 +51,13 @@ export type ViolationVerdict = z.infer<typeof ViolationVerdictSchema>;
 export type NonViolationVerdict = z.infer<typeof NonViolationVerdictSchema>;
 export type RouteVerdictLlm = z.infer<typeof RouteVerdictLlmSchema>;
 
+export interface RouteLocation {
+  file: string;
+  line: number;
+}
+
 export interface VerifiedFinding extends ViolationVerdict {
+  routeLocation: RouteLocation;
   verificationStatus: 'verified' | 'unverified';
   verificationReason?: string;
 }

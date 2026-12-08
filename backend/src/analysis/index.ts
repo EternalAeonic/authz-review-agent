@@ -111,18 +111,26 @@ export async function analyzeAuthorization(
       const parsed = RouteVerdictLlmSchema.parse(rawOutput);
       if (parsed.verdict === 'violation') {
         const outcome = verifyEvidence(parsed.evidence, repoDir);
+        const routeLocation = { file: route.file, line: route.line };
         const verifiedFinding: VerifiedFinding =
           outcome.status === 'verified'
-            ? { ...parsed, verificationStatus: 'verified' }
+            ? {
+                ...parsed,
+                route: routeKey,
+                routeLocation,
+                verificationStatus: 'verified',
+              }
             : {
                 ...parsed,
+                route: routeKey,
+                routeLocation,
                 verificationStatus: 'unverified',
                 verificationReason: outcome.reason,
               };
         verdicts.push(verifiedFinding);
         findings.push(verifiedFinding);
       } else {
-        verdicts.push(parsed);
+        verdicts.push({ ...parsed, route: routeKey });
       }
     } catch (err) {
       const reason = err instanceof Error ? err.message : String(err);
@@ -148,6 +156,7 @@ export {
   type FindingEvidence,
   type NonViolationVerdict,
   type NotCheckedRoute,
+  type RouteLocation,
   type RouteVerdict,
   type RouteVerdictLlm,
   type Severity,

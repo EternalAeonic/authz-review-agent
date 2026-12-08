@@ -408,4 +408,54 @@ describe('analysis step', () => {
 
     expect(outcome.status).toBe('unverified');
   });
+
+  it('overrides model route with loop route and attaches analyzer routeLocation', async () => {
+    const repoDir = makeTempRepo({
+      'app.js': [
+        "const express = require('express');",
+        'const app = express();',
+        "app.get('/items/:id', (req, res) => {",
+        '  res.json(db.get(req.params.id));',
+        '});',
+      ].join('\n'),
+    });
+
+    const rules: OwnershipRule[] = [
+      {
+        resource: 'items',
+        routes: ['GET /items/:id'],
+        ownerField: 'ownerId',
+        policy: 'owner_only',
+        evidence: [{ sourceId: 'src_1', lines: [3] }],
+        question: 'Owner only?',
+      },
+    ];
+
+    const context = buildContext(listRoutes(repoDir), repoDir);
+    const fakeFetch: typeof fetch = async () =>
+      okResponse({
+        verdict: 'violation',
+        route: 'POST /wrong/route-from-model',
+        reason: 'Missing owner check',
+        cwe: 'CWE-639',
+        severity: 'high',
+        confidence: 'high',
+        explanation: 'No owner check.',
+        evidence: {
+          file: 'app.js',
+          startLine: 4,
+          endLine: 4,
+          snippet: '  res.json(db.get(req.params.id));',
+        },
+      });
+
+    const result = await analyzeAuthorization(context, rules, repoDir, FAKE_CONFIG, {
+      fetchFn: fakeFetch,
+    });
+
+    expect(result.findings).toHaveLength(1);
+    expect(result.findings[0].route).toBe('GET /items/:id');
+    expect(result.findings[0].routeLocation).toEqual({ file: 'app.js', line: 3 });
+    expect(result.verdicts[0].route).toBe('GET /items/:id');
+  });
 });
