@@ -1,0 +1,353 @@
+{
+  "entries": [
+    {
+      "id": "audit_1",
+      "timestamp": "2026-12-08T10:56:42.579Z",
+      "runId": "run_1",
+      "type": "plan_step",
+      "message": "parse_routes: in_progress",
+      "data": {
+        "step": "parse_routes",
+        "status": "in_progress"
+      }
+    },
+    {
+      "id": "audit_2",
+      "timestamp": "2026-12-08T10:56:42.579Z",
+      "runId": "run_1",
+      "type": "tool_call",
+      "message": "listRoutes",
+      "data": {
+        "repoPath": "/Users/ahilesh/targets/NodeGoat"
+      }
+    },
+    {
+      "id": "audit_3",
+      "timestamp": "2026-12-08T10:56:42.749Z",
+      "runId": "run_1",
+      "type": "plan_step",
+      "message": "parse_routes: completed",
+      "data": {
+        "step": "parse_routes",
+        "status": "completed"
+      }
+    },
+    {
+      "id": "audit_4",
+      "timestamp": "2026-12-08T10:56:42.749Z",
+      "runId": "run_1",
+      "type": "plan_step",
+      "message": "build_context: in_progress",
+      "data": {
+        "step": "build_context",
+        "status": "in_progress"
+      }
+    },
+    {
+      "id": "audit_5",
+      "timestamp": "2026-12-08T10:56:42.749Z",
+      "runId": "run_1",
+      "type": "tool_call",
+      "message": "buildContext",
+      "data": {
+        "routeCount": 19
+      }
+    },
+    {
+      "id": "audit_6",
+      "timestamp": "2026-12-08T10:56:42.750Z",
+      "runId": "run_1",
+      "type": "plan_step",
+      "message": "build_context: completed",
+      "data": {
+        "step": "build_context",
+        "status": "completed"
+      }
+    },
+    {
+      "id": "audit_7",
+      "timestamp": "2026-12-08T10:56:42.750Z",
+      "runId": "run_1",
+      "type": "plan_step",
+      "message": "infer_ownership: in_progress",
+      "data": {
+        "step": "infer_ownership",
+        "status": "in_progress"
+      }
+    },
+    {
+      "id": "audit_8",
+      "timestamp": "2026-12-08T10:56:42.750Z",
+      "runId": "run_1",
+      "type": "tool_call",
+      "message": "inferOwnership",
+      "data": {
+        "routeCount": 19
+      }
+    },
+    {
+      "id": "audit_9",
+      "timestamp": "2026-12-08T10:56:42.751Z",
+      "runId": "run_1",
+      "type": "tool_call",
+      "message": "llmPrompt",
+      "data": {
+        "promptChars": 34879
+      }
+    },
+    {
+      "id": "audit_10",
+      "timestamp": "2026-12-08T10:56:46.435Z",
+      "runId": "run_1",
+      "type": "plan_step",
+      "message": "infer_ownership: completed",
+      "data": {
+        "step": "infer_ownership",
+        "status": "completed"
+      }
+    },
+    {
+      "id": "audit_11",
+      "timestamp": "2026-12-08T10:56:46.435Z",
+      "runId": "run_1",
+      "type": "plan_step",
+      "message": "human_confirm_ownership: in_progress",
+      "data": {
+        "step": "human_confirm_ownership",
+        "status": "in_progress"
+      }
+    },
+    {
+      "id": "audit_12",
+      "timestamp": "2026-12-08T10:58:07.587Z",
+      "runId": "run_1",
+      "type": "plan_step",
+      "message": "human_confirm_ownership: completed",
+      "data": {
+        "step": "human_confirm_ownership",
+        "status": "completed"
+      }
+    },
+    {
+      "id": "audit_13",
+      "timestamp": "2026-12-08T10:58:07.587Z",
+      "runId": "run_1",
+      "type": "plan_step",
+      "message": "analyze_authorization: in_progress",
+      "data": {
+        "step": "analyze_authorization",
+        "status": "in_progress"
+      }
+    },
+    {
+      "id": "audit_14",
+      "timestamp": "2026-12-08T10:58:07.587Z",
+      "runId": "run_1",
+      "type": "tool_call",
+      "message": "analyzeAuthorization",
+      "data": {
+        "ruleCount": 9
+      }
+    },
+    {
+      "id": "audit_15",
+      "timestamp": "2026-12-08T10:58:07.587Z",
+      "runId": "run_1",
+      "type": "tool_call",
+      "message": "llmPrompt",
+      "data": {
+        "promptChars": 3170
+      }
+    },
+    {
+      "id": "audit_16",
+      "timestamp": "2026-12-08T10:58:08.557Z",
+      "runId": "run_1",
+      "type": "tool_call",
+      "message": "llmPrompt",
+      "data": {
+        "promptChars": 3764
+      }
+    },
+    {
+      "id": "audit_17",
+      "timestamp": "2026-12-08T10:58:09.537Z",
+      "runId": "run_1",
+      "type": "tool_call",
+      "message": "llmPrompt",
+      "data": {
+        "promptChars": 4300
+      }
+    },
+    {
+      "id": "audit_18",
+      "timestamp": "2026-12-08T10:58:10.346Z",
+      "runId": "run_1",
+      "type": "tool_call",
+      "message": "llmPrompt",
+      "data": {
+        "promptChars": 5787
+      }
+    },
+    {
+      "id": "audit_19",
+      "timestamp": "2026-12-08T10:58:11.020Z",
+      "runId": "run_1",
+      "type": "tool_call",
+      "message": "llmPrompt",
+      "data": {
+        "promptChars": 3725
+      }
+    },
+    {
+      "id": "audit_20",
+      "timestamp": "2026-12-08T10:58:32.635Z",
+      "runId": "run_1",
+      "type": "tool_call",
+      "message": "llmPrompt",
+      "data": {
+        "promptChars": 5144
+      }
+    },
+    {
+      "id": "audit_21",
+      "timestamp": "2026-12-08T10:58:33.750Z",
+      "runId": "run_1",
+      "type": "tool_call",
+      "message": "llmPrompt",
+      "data": {
+        "promptChars": 3612
+      }
+    },
+    {
+      "id": "audit_22",
+      "timestamp": "2026-12-08T10:58:36.146Z",
+      "runId": "run_1",
+      "type": "tool_call",
+      "message": "llmPrompt",
+      "data": {
+        "promptChars": 4000
+      }
+    },
+    {
+      "id": "audit_23",
+      "timestamp": "2026-12-08T10:58:37.299Z",
+      "runId": "run_1",
+      "type": "tool_call",
+      "message": "llmPrompt",
+      "data": {
+        "promptChars": 3938
+      }
+    },
+    {
+      "id": "audit_24",
+      "timestamp": "2026-12-08T10:59:05.495Z",
+      "runId": "run_1",
+      "type": "tool_call",
+      "message": "llmPrompt",
+      "data": {
+        "promptChars": 3571
+      }
+    },
+    {
+      "id": "audit_25",
+      "timestamp": "2026-12-08T10:59:06.546Z",
+      "runId": "run_1",
+      "type": "tool_call",
+      "message": "llmPrompt",
+      "data": {
+        "promptChars": 3359
+      }
+    },
+    {
+      "id": "audit_26",
+      "timestamp": "2026-12-08T10:59:11.689Z",
+      "runId": "run_1",
+      "type": "tool_call",
+      "message": "llmPrompt",
+      "data": {
+        "promptChars": 3278
+      }
+    },
+    {
+      "id": "audit_27",
+      "timestamp": "2026-12-08T10:59:12.616Z",
+      "runId": "run_1",
+      "type": "tool_call",
+      "message": "llmPrompt",
+      "data": {
+        "promptChars": 3989
+      }
+    },
+    {
+      "id": "audit_28",
+      "timestamp": "2026-12-08T10:59:13.616Z",
+      "runId": "run_1",
+      "type": "plan_step",
+      "message": "analyze_authorization: completed",
+      "data": {
+        "step": "analyze_authorization",
+        "status": "completed"
+      }
+    },
+    {
+      "id": "audit_29",
+      "timestamp": "2026-12-08T10:59:13.616Z",
+      "runId": "run_1",
+      "type": "plan_step",
+      "message": "draft_tests_and_comments: in_progress",
+      "data": {
+        "step": "draft_tests_and_comments",
+        "status": "in_progress"
+      }
+    },
+    {
+      "id": "audit_30",
+      "timestamp": "2026-12-08T10:59:13.616Z",
+      "runId": "run_1",
+      "type": "tool_call",
+      "message": "generateDrafts",
+      "data": {
+        "findingCount": 3,
+        "outputDir": "/var/folders/cs/7msbn2zj3gqfxytknjxr3_w80000gn/T/authz-review-drafts/run_1"
+      }
+    },
+    {
+      "id": "audit_31",
+      "timestamp": "2026-12-08T10:59:13.972Z",
+      "runId": "run_1",
+      "type": "tool_call",
+      "message": "llmPrompt",
+      "data": {
+        "promptChars": 116836
+      }
+    },
+    {
+      "id": "audit_32",
+      "timestamp": "2026-12-08T10:59:46.042Z",
+      "runId": "run_1",
+      "type": "tool_call",
+      "message": "llmPrompt",
+      "data": {
+        "promptChars": 116905
+      }
+    },
+    {
+      "id": "audit_33",
+      "timestamp": "2026-12-08T11:00:04.100Z",
+      "runId": "run_1",
+      "type": "tool_call",
+      "message": "llmPrompt",
+      "data": {
+        "promptChars": 117007
+      }
+    },
+    {
+      "id": "audit_34",
+      "timestamp": "2026-12-08T11:00:28.432Z",
+      "runId": "run_1",
+      "type": "error",
+      "message": "LLM request failed with HTTP 503: [{\n  \"error\": {\n    \"code\": 503,\n    \"message\": \"This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.\",\n    \"status\": \"UNAVAILABLE\"\n  }\n}\n]"
+    }
+  ]
+}

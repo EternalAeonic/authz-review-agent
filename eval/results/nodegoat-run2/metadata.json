@@ -1,0 +1,9 @@
+{
+  "commitHash": "128394cdea80d9b7a8c91c22c02e9612f02fbd02",
+  "model": "gemini-3.5-flash-lite",
+  "status": "failed",
+  "error": "Bad escaped character in JSON at position 357 (line 2 column 356)",
+  "phase1ElapsedMs": 23309,
+  "phase2ElapsedMs": 25568,
+  "totalElapsedMs": 48877
+}

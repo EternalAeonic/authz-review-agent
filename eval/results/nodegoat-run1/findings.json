@@ -1,0 +1,29 @@
+{
+  "findings": [],
+  "notChecked": [
+    {
+      "route": "GET /login",
+      "reason": "No confirmed rule for route"
+    },
+    {
+      "route": "POST /login",
+      "reason": "No confirmed rule for route"
+    },
+    {
+      "route": "GET /signup",
+      "reason": "No confirmed rule for route"
+    },
+    {
+      "route": "POST /signup",
+      "reason": "No confirmed rule for route"
+    },
+    {
+      "route": "GET /logout",
+      "reason": "No confirmed rule for route"
+    },
+    {
+      "route": "GET /tutorial",
+      "reason": "No confirmed rule for route"
+    }
+  ]
+}

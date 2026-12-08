@@ -1,0 +1,53 @@
+{
+  "findings": [],
+  "notChecked": [
+    {
+      "route": "GET /",
+      "reason": "No confirmed rule for route"
+    },
+    {
+      "route": "GET /login",
+      "reason": "No confirmed rule for route"
+    },
+    {
+      "route": "POST /login",
+      "reason": "No confirmed rule for route"
+    },
+    {
+      "route": "GET /signup",
+      "reason": "No confirmed rule for route"
+    },
+    {
+      "route": "POST /signup",
+      "reason": "No confirmed rule for route"
+    },
+    {
+      "route": "GET /logout",
+      "reason": "No confirmed rule for route"
+    },
+    {
+      "route": "GET /dashboard",
+      "reason": "No confirmed rule for route"
+    },
+    {
+      "route": "GET /memos",
+      "reason": "No confirmed rule for route"
+    },
+    {
+      "route": "POST /memos",
+      "reason": "No confirmed rule for route"
+    },
+    {
+      "route": "GET /learn",
+      "reason": "No confirmed rule for route"
+    },
+    {
+      "route": "GET /research",
+      "reason": "No confirmed rule for route"
+    },
+    {
+      "route": "GET /tutorial",
+      "reason": "No confirmed rule for route"
+    }
+  ]
+}

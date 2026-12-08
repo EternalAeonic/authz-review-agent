@@ -1,0 +1,8 @@
+{
+  "commitHash": "128394cdea80d9b7a8c91c22c02e9612f02fbd02",
+  "model": "gemini-3.5-flash-lite",
+  "status": "failed",
+  "error": "LLM request failed with HTTP 503: [{\n  \"error\": {\n    \"code\": 503,\n    \"message\": \"This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.\",\n    \"status\": \"UNAVAILABLE\"\n  }\n}\n]",
+  "phase1ElapsedMs": 4235,
+  "phase2ElapsedMs": 141540
+}
