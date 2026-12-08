@@ -4,6 +4,8 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "build": "tsc",
+    "start": "node dist/src/server.js",
     "analysis": "tsc && node dist/src/analysis/cli.js",
     "analyze": "tsc && node dist/src/analyzer/cli.js",
     "context": "tsc && node dist/src/context/cli.js",

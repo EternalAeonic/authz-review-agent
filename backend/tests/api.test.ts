@@ -310,4 +310,23 @@ describe('Express API', () => {
       .send({ repoPath: validRepo });
     expect(limitedRes.status).toBe(429);
   });
+
+  it('restricts CORS to FRONTEND_ORIGIN', async () => {
+    const { app } = createApp({
+      llmConfig: FAKE_CONFIG,
+      frontendOrigin: 'https://app.example.com',
+    });
+
+    const allowedRes = await request(app)
+      .get('/api/audit')
+      .set('Origin', 'https://app.example.com');
+    expect(allowedRes.headers['access-control-allow-origin']).toBe(
+      'https://app.example.com',
+    );
+
+    const blockedRes = await request(app)
+      .get('/api/audit')
+      .set('Origin', 'https://evil.example.com');
+    expect(blockedRes.headers['access-control-allow-origin']).toBeUndefined();
+  });
 });

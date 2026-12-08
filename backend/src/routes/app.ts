@@ -32,6 +32,7 @@ export interface CreateAppOptions {
   storageFile?: string;
   draftsBaseDir?: string;
   targetsDir?: string;
+  frontendOrigin?: string;
   runsRateLimitMax?: number;
 }
 
@@ -85,6 +86,27 @@ export function createApp(options: CreateAppOptions): AppInstance {
 
   const app = express();
   app.use(express.json({ limit: '1mb' }));
+
+  const allowedOrigin = (
+    options.frontendOrigin ??
+    process.env.FRONTEND_ORIGIN ??
+    ''
+  ).trim();
+
+  app.use((req: Request, res: Response, next) => {
+    const reqOrigin = req.headers.origin;
+    if (allowedOrigin && reqOrigin === allowedOrigin) {
+      res.setHeader('Access-Control-Allow-Origin', allowedOrigin);
+      res.setHeader('Vary', 'Origin');
+      res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+    }
+    if (req.method === 'OPTIONS') {
+      res.status(204).end();
+      return;
+    }
+    next();
+  });
 
   const runsLimiter = rateLimit({
     windowMs: 60 * 60 * 1000,
