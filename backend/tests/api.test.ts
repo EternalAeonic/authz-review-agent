@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import request from 'supertest';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { LlmConfig } from '../src/ownership/index.js';
@@ -34,6 +35,39 @@ function okResponse(content: unknown): Response {
     }),
     { status: 200, headers: { 'Content-Type': 'application/json' } },
   );
+}
+
+function makeTarGz(
+  entries: Array<{ name: string; content?: string; typeflag?: string }>,
+): Buffer {
+  const blocks: Buffer[] = [];
+  for (const entry of entries) {
+    const header = Buffer.alloc(512, 0);
+    const data = Buffer.from(entry.content ?? '', 'utf8');
+    header.write(entry.name, 0, Math.min(100, entry.name.length), 'utf8');
+    header.write('0000644\0', 100, 8, 'utf8');
+    header.write('0000000\0', 108, 8, 'utf8');
+    header.write('0000000\0', 116, 8, 'utf8');
+    header.write(data.length.toString(8).padStart(11, '0') + '\0', 124, 12, 'utf8');
+    header.write('00000000000\0', 136, 12, 'utf8');
+    header.fill(0x20, 148, 156);
+    header.write(entry.typeflag ?? '0', 156, 1, 'utf8');
+    header.write('ustar\0', 257, 6, 'utf8');
+    header.write('00', 263, 2, 'utf8');
+
+    let checksum = 0;
+    for (let i = 0; i < 512; i++) checksum += header[i];
+    header.write(checksum.toString(8).padStart(6, '0') + '\0 ', 148, 8, 'utf8');
+    blocks.push(header);
+
+    if (data.length > 0) {
+      const padded = Buffer.alloc(Math.ceil(data.length / 512) * 512, 0);
+      data.copy(padded);
+      blocks.push(padded);
+    }
+  }
+  blocks.push(Buffer.alloc(1024, 0));
+  return zlib.gzipSync(Buffer.concat(blocks));
 }
 
 function makeSampleRepo(parentDir?: string): string {
@@ -328,5 +362,103 @@ describe('Express API', () => {
       .get('/api/audit')
       .set('Origin', 'https://evil.example.com');
     expect(blockedRes.headers['access-control-allow-origin']).toBeUndefined();
+  });
+
+  it('fetches GitHub tarball safely, logs tool_call without token, and starts run via projectId', async () => {
+    const targetsDir = makeTempDir('authz-gh-targets-');
+    const ghToken = 'github_pat_super_secret_token';
+    let capturedAuth = '';
+
+    const archive = makeTarGz([
+      {
+        name: 'acme-demo-abc123/src/server.js',
+        content:
+          "const express = require('express');\nconst app = express();\napp.get('/ok', (req, res) => res.end());\n",
+      },
+      { name: 'acme-demo-abc123/README.md', content: '# Demo' },
+      { name: 'acme-demo-abc123/logo.png', content: 'binary-ignored' },
+      { name: 'acme-demo-abc123/link.js', typeflag: '2', content: '' },
+    ]);
+
+    const { app, orchestrator } = createApp({
+      llmConfig: FAKE_CONFIG,
+      llmOptions: { fetchFn: async () => okResponse({ rules: [] }) },
+      targetsDir,
+      githubToken: ghToken,
+      githubFetchFn: async (_url, init) => {
+        capturedAuth = (init?.headers as Record<string, string>)?.Authorization ?? '';
+        return new Response(new Uint8Array(archive), { status: 200 });
+      },
+    });
+
+    const projRes = await request(app)
+      .post('/api/projects')
+      .send({ owner: 'acme', repo: 'demo', ref: 'main' });
+    expect(projRes.status).toBe(201);
+    expect(capturedAuth).toBe(`Bearer ${ghToken}`);
+    expect(projRes.body.fileCount).toBe(2); // only server.js and README.md
+    expect(JSON.stringify(projRes.body)).not.toContain(ghToken);
+
+    const projectId = projRes.body.projectId as string;
+    const extractedDir = path.join(targetsDir, projectId);
+    expect(fs.existsSync(path.join(extractedDir, 'src/server.js'))).toBe(true);
+    expect(fs.existsSync(path.join(extractedDir, 'logo.png'))).toBe(false);
+    expect(fs.existsSync(path.join(extractedDir, 'link.js'))).toBe(false);
+
+    const runRes = await request(app).post('/api/runs').send({ projectId });
+    expect(runRes.status).toBe(201);
+    await orchestrator.waitForRun(runRes.body.runId);
+
+    const auditRes = await request(app).get('/api/audit');
+    expect(JSON.stringify(auditRes.body)).not.toContain(ghToken);
+    expect(
+      (auditRes.body.entries as Array<{ type: string; message: string }>).some(
+        (e) => e.type === 'tool_call' && e.message === 'fetchGithubRepo',
+      ),
+    ).toBe(true);
+  });
+
+  it('rejects malicious GitHub archives with ../ path traversal, invalid owner/repo, and oversized downloads', async () => {
+    const targetsDir = makeTempDir('authz-gh-mal-');
+    const maliciousArchive = makeTarGz([
+      { name: 'acme-demo-abc123/../../escape.js', content: 'evil()' },
+    ]);
+
+    const { app } = createApp({
+      llmConfig: FAKE_CONFIG,
+      targetsDir,
+      maxDownloadBytes: 2000,
+      githubFetchFn: async () =>
+        new Response(new Uint8Array(maliciousArchive), { status: 200 }),
+    });
+
+    const badOwner = await request(app)
+      .post('/api/projects')
+      .send({ owner: '../bad', repo: 'demo' });
+    expect(badOwner.status).toBe(400);
+
+    const malRes = await request(app)
+      .post('/api/projects')
+      .send({ owner: 'acme', repo: 'demo' });
+    expect(malRes.status).toBe(400);
+    expect(malRes.body.error).toMatch(/Path traversal/);
+    expect(fs.readdirSync(targetsDir)).toEqual([]);
+
+    const bigArchive = makeTarGz([
+      { name: 'acme-demo-abc123/big.js', content: 'a'.repeat(5000) },
+    ]);
+    const { app: appSmallLimit } = createApp({
+      llmConfig: FAKE_CONFIG,
+      targetsDir,
+      maxDownloadBytes: 50,
+      githubFetchFn: async () =>
+        new Response(new Uint8Array(bigArchive), { status: 200 }),
+    });
+
+    const bigRes = await request(appSmallLimit)
+      .post('/api/projects')
+      .send({ owner: 'acme', repo: 'demo' });
+    expect(bigRes.status).toBe(400);
+    expect(bigRes.body.error).toMatch(/max download size/);
   });
 });

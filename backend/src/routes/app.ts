@@ -5,15 +5,46 @@ import rateLimit from 'express-rate-limit';
 import { z } from 'zod';
 import {
   OwnershipRuleSchema,
+  redactSecret,
   type LlmCallOptions,
   type LlmConfig,
 } from '../ownership/index.js';
+import {
+  fetchAndExtractGithubRepo,
+  TarballValidationError,
+} from './github.js';
 import { RunOrchestrator } from './orchestrator.js';
 import { RunStore } from './store.js';
 
-const StartRunBodySchema = z.object({
-  repoPath: z.string().min(1),
+const GITHUB_SLUG_REGEX = /^[A-Za-z0-9_.-]+$/;
+const GITHUB_REF_REGEX = /^[A-Za-z0-9._/-]+$/;
+
+const CreateProjectBodySchema = z.object({
+  owner: z
+    .string()
+    .min(1)
+    .max(100)
+    .regex(GITHUB_SLUG_REGEX, 'Invalid GitHub owner')
+    .refine((v) => v !== '.' && v !== '..', 'Invalid GitHub owner'),
+  repo: z
+    .string()
+    .min(1)
+    .max(100)
+    .regex(GITHUB_SLUG_REGEX, 'Invalid GitHub repo')
+    .refine((v) => v !== '.' && v !== '..', 'Invalid GitHub repo'),
+  ref: z
+    .string()
+    .min(1)
+    .max(200)
+    .regex(GITHUB_REF_REGEX, 'Invalid GitHub ref')
+    .refine((v) => !v.includes('..'), 'Invalid GitHub ref')
+    .optional(),
 });
+
+const StartRunBodySchema = z.union([
+  z.object({ repoPath: z.string().min(1) }),
+  z.object({ projectId: z.string().min(1) }),
+]);
 
 const ConfirmOwnershipBodySchema = z.object({
   rules: z.array(OwnershipRuleSchema),
@@ -34,6 +65,10 @@ export interface CreateAppOptions {
   targetsDir?: string;
   frontendOrigin?: string;
   runsRateLimitMax?: number;
+  githubToken?: string;
+  githubFetchFn?: typeof fetch;
+  maxDownloadBytes?: number;
+  maxArchiveFiles?: number;
 }
 
 function resolveAllowedRepoDir(
@@ -115,6 +150,67 @@ export function createApp(options: CreateAppOptions): AppInstance {
     legacyHeaders: false,
   });
 
+  app.post('/api/projects', runsLimiter, async (req: Request, res: Response) => {
+    const parsed = CreateProjectBodySchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid request body', details: parsed.error.issues });
+      return;
+    }
+
+    const targetsDir = options.targetsDir ?? process.env.TARGETS_DIR;
+    const validTargetsRoot = resolveAllowedRepoDir('.', targetsDir);
+    if (!validTargetsRoot) {
+      res.status(400).json({ error: 'TARGETS_DIR is not configured or does not exist' });
+      return;
+    }
+
+    const githubToken = (options.githubToken ?? process.env.GITHUB_TOKEN ?? '').trim() || undefined;
+
+    try {
+      const extracted = await fetchAndExtractGithubRepo({
+        owner: parsed.data.owner,
+        repo: parsed.data.repo,
+        ref: parsed.data.ref,
+        targetsDir: validTargetsRoot,
+        githubToken,
+        fetchFn: options.githubFetchFn,
+        maxDownloadBytes: options.maxDownloadBytes,
+        maxFiles: options.maxArchiveFiles,
+      });
+
+      store.saveProject({
+        id: extracted.projectId,
+        owner: parsed.data.owner,
+        repo: parsed.data.repo,
+        ref: parsed.data.ref,
+        path: extracted.projectDir,
+        fileCount: extracted.fileCount,
+        createdAt: new Date().toISOString(),
+      });
+
+      store.appendAudit('github', 'tool_call', 'fetchGithubRepo', {
+        projectId: extracted.projectId,
+        owner: parsed.data.owner,
+        repo: parsed.data.repo,
+        ...(parsed.data.ref ? { ref: parsed.data.ref } : {}),
+        fileCount: extracted.fileCount,
+      });
+
+      res.status(201).json({
+        projectId: extracted.projectId,
+        owner: parsed.data.owner,
+        repo: parsed.data.repo,
+        ref: parsed.data.ref,
+        fileCount: extracted.fileCount,
+      });
+    } catch (err) {
+      const rawMsg = err instanceof Error ? err.message : String(err);
+      const safeMsg = githubToken ? redactSecret(rawMsg, githubToken) : rawMsg;
+      const status = err instanceof TarballValidationError ? 400 : 502;
+      res.status(status).json({ error: safeMsg });
+    }
+  });
+
   app.post('/api/runs', runsLimiter, (req: Request, res: Response) => {
     const parsed = StartRunBodySchema.safeParse(req.body);
     if (!parsed.success) {
@@ -123,7 +219,19 @@ export function createApp(options: CreateAppOptions): AppInstance {
     }
 
     const targetsDir = options.targetsDir ?? process.env.TARGETS_DIR;
-    const resolvedRepo = resolveAllowedRepoDir(parsed.data.repoPath, targetsDir);
+    let rawRepoPath: string;
+    if ('projectId' in parsed.data) {
+      const project = store.getProject(parsed.data.projectId);
+      if (!project) {
+        res.status(404).json({ error: `Project '${parsed.data.projectId}' not found` });
+        return;
+      }
+      rawRepoPath = project.path;
+    } else {
+      rawRepoPath = parsed.data.repoPath;
+    }
+
+    const resolvedRepo = resolveAllowedRepoDir(rawRepoPath, targetsDir);
     if (!resolvedRepo) {
       res.status(400).json({
         error: 'Repository path must be a directory inside TARGETS_DIR',

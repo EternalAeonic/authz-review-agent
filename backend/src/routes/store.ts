@@ -64,13 +64,25 @@ export interface RunRecord {
   error?: string;
 }
 
+export interface ProjectRecord {
+  id: string;
+  owner: string;
+  repo: string;
+  ref?: string;
+  path: string;
+  fileCount: number;
+  createdAt: string;
+}
+
 interface PersistedState {
+  projects: Record<string, ProjectRecord>;
   runs: Record<string, RunRecord>;
   findings: Record<string, StoredFinding>;
   audit: AuditEntry[];
 }
 
 export class RunStore {
+  private projects = new Map<string, ProjectRecord>();
   private runs = new Map<string, RunRecord>();
   private findings = new Map<string, StoredFinding>();
   private audit: AuditEntry[] = [];
@@ -85,6 +97,9 @@ export class RunStore {
       const raw = JSON.parse(
         fs.readFileSync(this.storageFile, 'utf8'),
       ) as PersistedState;
+      for (const [k, v] of Object.entries(raw.projects ?? {})) {
+        this.projects.set(k, v);
+      }
       for (const [k, v] of Object.entries(raw.runs ?? {})) {
         this.runs.set(k, v);
       }
@@ -102,11 +117,21 @@ export class RunStore {
     if (!this.storageFile) return;
     fs.mkdirSync(path.dirname(this.storageFile), { recursive: true });
     const state: PersistedState = {
+      projects: Object.fromEntries(this.projects.entries()),
       runs: Object.fromEntries(this.runs.entries()),
       findings: Object.fromEntries(this.findings.entries()),
       audit: this.audit,
     };
     fs.writeFileSync(this.storageFile, JSON.stringify(state, null, 2), 'utf8');
+  }
+
+  saveProject(project: ProjectRecord): void {
+    this.projects.set(project.id, project);
+    this.persist();
+  }
+
+  getProject(id: string): ProjectRecord | undefined {
+    return this.projects.get(id);
   }
 
   createRun(repoPath: string): RunRecord {

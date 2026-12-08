@@ -73,6 +73,7 @@ interface RunEventsResponse {
 
 export default function App() {
   const [repoPath, setRepoPath] = useState('');
+  const [githubSlug, setGithubSlug] = useState('');
   const [runId, setRunId] = useState<string | null>(null);
   const [runData, setRunData] = useState<RunEventsResponse | null>(null);
   const [ruleChoices, setRuleChoices] = useState<Record<number, boolean>>({});
@@ -129,10 +130,33 @@ export default function App() {
     setRuleChoices({});
     setRunData(null);
 
+    let payload: { repoPath: string } | { projectId: string };
+    const trimmedSlug = githubSlug.trim();
+    if (trimmedSlug) {
+      const parts = trimmedSlug.split('/');
+      if (parts.length !== 2 || !parts[0] || !parts[1]) {
+        setErrorMsg('Enter GitHub repo as owner/repo');
+        return;
+      }
+      const projRes = await fetch(`${API_BASE}/api/projects`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ owner: parts[0], repo: parts[1] }),
+      });
+      const projBody = (await projRes.json()) as { projectId?: string; error?: string };
+      if (!projRes.ok || !projBody.projectId) {
+        setErrorMsg(projBody.error ?? 'Failed to fetch GitHub repo');
+        return;
+      }
+      payload = { projectId: projBody.projectId };
+    } else {
+      payload = { repoPath };
+    }
+
     const res = await fetch(`${API_BASE}/api/runs`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ repoPath }),
+      body: JSON.stringify(payload),
     });
     const body = (await res.json()) as { runId?: string; error?: string };
     if (!res.ok || !body.runId) {
@@ -214,14 +238,21 @@ export default function App() {
       {/* 1. Start Run + Stop Button */}
       <section className="rounded border bg-white p-4">
         <h2 className="mb-3 text-lg font-semibold">Start Run</h2>
-        <form onSubmit={handleStartRun} className="flex gap-2">
+        <form onSubmit={handleStartRun} className="flex flex-wrap gap-2">
           <input
             type="text"
             value={repoPath}
             onChange={(e) => setRepoPath(e.target.value)}
-            placeholder="Repo path inside TARGETS_DIR (e.g. demo-app)"
-            className="flex-1 rounded border px-3 py-1.5 text-sm"
-            required
+            placeholder="Local path inside TARGETS_DIR (e.g. demo-app)"
+            className="min-w-[220px] flex-1 rounded border px-3 py-1.5 text-sm"
+            required={!githubSlug.trim()}
+          />
+          <input
+            type="text"
+            value={githubSlug}
+            onChange={(e) => setGithubSlug(e.target.value)}
+            placeholder="or GitHub owner/repo"
+            className="min-w-[180px] flex-1 rounded border px-3 py-1.5 text-sm"
           />
           <button
             type="submit"
