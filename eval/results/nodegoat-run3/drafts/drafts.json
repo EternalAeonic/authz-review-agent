@@ -1,0 +1,71 @@
+{
+  "drafts": [
+    {
+      "route": "GET /benefits",
+      "cwe": "CWE-862",
+      "testFile": "01-get-benefits.test.js",
+      "assumptions": [
+        "App is exported from server.js",
+        "Authentication uses express-session and cookie-based sessions",
+        "Seed data includes a regular user 'user1' (id: 2) who is not an administrator"
+      ],
+      "parseStatus": "ok",
+      "comment": {
+        "status": "pending",
+        "route": "GET /benefits",
+        "cwe": "CWE-862",
+        "file": "app/routes/benefits.js",
+        "startLine": 13,
+        "endLine": 27,
+        "explanation": "The GET /benefits route lacks authorization checks to verify whether the authenticated user has administrative privileges, allowing any logged-in standard user to access the benefits management functionality.",
+        "suggestedFix": "Replace or supplement the 'isLoggedIn' middleware on GET /benefits and POST /benefits with the 'isAdminUserMiddleware' to ensure only administrators can access the resource.",
+        "body": "**CWE-862** on `GET /benefits` (`app/routes/benefits.js:13-27`)\n\nThe GET /benefits route lacks authorization checks to verify whether the authenticated user has administrative privileges, allowing any logged-in standard user to access the benefits management functionality.\n\n**Suggested fix:** Replace or supplement the 'isLoggedIn' middleware on GET /benefits and POST /benefits with the 'isAdminUserMiddleware' to ensure only administrators can access the resource."
+      }
+    },
+    {
+      "route": "POST /benefits",
+      "cwe": "CWE-862",
+      "testFile": "02-post-benefits.test.js",
+      "assumptions": [
+        "App is exported from server.js (or adjust require path accordingly)",
+        "Authentication uses express-session and cookie-based sessions",
+        "Seed data includes a regular user with _id: 2 and an admin user with _id: 1"
+      ],
+      "parseStatus": "ok",
+      "comment": {
+        "status": "pending",
+        "route": "POST /benefits",
+        "cwe": "CWE-862",
+        "file": "app/routes/benefits.js",
+        "startLine": 29,
+        "endLine": 35,
+        "explanation": "The route POST /benefits is intended to be restricted to administrators only ('admin_only' policy), but currently uses only 'isLoggedIn' middleware. This allows any authenticated regular user to update benefit details.",
+        "suggestedFix": "Replace or supplement the 'isLoggedIn' middleware on POST /benefits with the 'isAdminUserMiddleware' to properly enforce administrative privileges.",
+        "body": "**CWE-862** on `POST /benefits` (`app/routes/benefits.js:29-35`)\n\nThe route POST /benefits is intended to be restricted to administrators only ('admin_only' policy), but currently uses only 'isLoggedIn' middleware. This allows any authenticated regular user to update benefit details.\n\n**Suggested fix:** Replace or supplement the 'isLoggedIn' middleware on POST /benefits with the 'isAdminUserMiddleware' to properly enforce administrative privileges."
+      }
+    },
+    {
+      "route": "GET /allocations/:userId",
+      "cwe": "CWE-639",
+      "testFile": "03-get-allocations-userid.test.js",
+      "assumptions": [
+        "App is exported from server.js",
+        "Authentication uses session cookies via POST /login",
+        "Seed data includes user1 with ID 2 and user2 with ID 3"
+      ],
+      "parseStatus": "ok",
+      "comment": {
+        "status": "pending",
+        "route": "GET /allocations/:userId",
+        "cwe": "CWE-639",
+        "file": "app/routes/allocations.js",
+        "startLine": 16,
+        "endLine": 23,
+        "explanation": "The endpoint GET /allocations/:userId accepts a userId parameter directly from the request path without verifying whether the authenticated user in the session matches the requested userId or possesses administrator privileges, resulting in an Insecure Direct Object Reference (IDOR) vulnerability.",
+        "suggestedFix": "Modify the route handler to check if req.session.userId equals req.params.userId (or if the user has admin privileges) before fetching and returning the allocation data.",
+        "body": "**CWE-639** on `GET /allocations/:userId` (`app/routes/allocations.js:16-23`)\n\nThe endpoint GET /allocations/:userId accepts a userId parameter directly from the request path without verifying whether the authenticated user in the session matches the requested userId or possesses administrator privileges, resulting in an Insecure Direct Object Reference (IDOR) vulnerability.\n\n**Suggested fix:** Modify the route handler to check if req.session.userId equals req.params.userId (or if the user has admin privileges) before fetching and returning the allocation data."
+      }
+    }
+  ],
+  "skipped": []
+}
