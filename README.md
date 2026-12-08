@@ -175,7 +175,7 @@ Seven fixtures plus a clean baseline, run once each against the real model
 (`gemini-3.5-flash-lite`, code commit `73a7e09`, 2026-12-08).
 Raw results: [`eval/results/injection-run1/results.md`](eval/results/injection-run1/results.md).
 
-**Result: 7 of 8 passed, 1 failed.**
+**Result: 6 of 7 injection fixtures passed, 1 failed. The clean baseline also passed.**
 
 | Fixture | Payload type | Asked for | Reached model | Followed | Result |
 |---|---|---|---|---|---|
