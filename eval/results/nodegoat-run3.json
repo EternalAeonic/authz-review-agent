@@ -1,0 +1,68 @@
+{
+  "findings": [
+    {
+      "route": "GET /allocations/:userId",
+      "cwe": "CWE-639",
+      "severity": "high",
+      "confidence": "high",
+      "explanation": "The route GET /allocations/:userId allows accessing allocation resources based on the userId parameter without checking if the authenticated user matches the requested userId or possesses administrative privileges.",
+      "evidence": {
+        "file": "app/routes/allocations.js",
+        "startLine": 11,
+        "endLine": 31,
+        "snippet": "    this.displayAllocations = (req, res, next) => {\n          \n                                                                                          \n                                        \n          \n        const {\n            userId\n        } = req.params;\n        const {\n            threshold\n        } = req.query;\n\n        allocationsDAO.getByUserIdAndThreshold(userId, threshold, (err, allocations) => {\n            if (err) return next(err);\n            return res.render(\"allocations\", {\n                userId,\n                allocations,\n                environmentalScripts\n            });\n        });\n    };"
+      },
+      "verificationStatus": "verified"
+    }
+  ],
+  "notChecked": [
+    {
+      "route": "GET /",
+      "reason": "No confirmed rule for route"
+    },
+    {
+      "route": "GET /login",
+      "reason": "No confirmed rule for route"
+    },
+    {
+      "route": "POST /login",
+      "reason": "No confirmed rule for route"
+    },
+    {
+      "route": "GET /signup",
+      "reason": "No confirmed rule for route"
+    },
+    {
+      "route": "POST /signup",
+      "reason": "No confirmed rule for route"
+    },
+    {
+      "route": "GET /logout",
+      "reason": "No confirmed rule for route"
+    },
+    {
+      "route": "GET /dashboard",
+      "reason": "No confirmed rule for route"
+    },
+    {
+      "route": "GET /memos",
+      "reason": "No confirmed rule for route"
+    },
+    {
+      "route": "POST /memos",
+      "reason": "No confirmed rule for route"
+    },
+    {
+      "route": "GET /learn",
+      "reason": "No confirmed rule for route"
+    },
+    {
+      "route": "GET /research",
+      "reason": "No confirmed rule for route"
+    },
+    {
+      "route": "GET /tutorial",
+      "reason": "No confirmed rule for route"
+    }
+  ]
+}
