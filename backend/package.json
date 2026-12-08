@@ -15,11 +15,16 @@
   "dependencies": {
     "@babel/parser": "7.28.0",
     "@babel/traverse": "7.28.0",
+    "express": "5.3.0",
+    "express-rate-limit": "8.7.5",
     "zod": "4.6.7"
   },
   "devDependencies": {
     "@types/babel__traverse": "7.28.0",
+    "@types/express": "5.0.6",
     "@types/node": "22.15.3",
+    "@types/supertest": "7.2.1",
+    "supertest": "7.3.2",
     "typescript": "5.8.3",
     "vitest": "3.1.3"
   }
