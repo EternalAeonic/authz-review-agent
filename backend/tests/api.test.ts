@@ -519,4 +519,76 @@ describe('Express API', () => {
       true,
     );
   });
+
+  it('rejects duplicate approval with 409, keeps finding approved, and records one approval audit event', async () => {
+    const storageDir = makeTempDir('authz-dup-approve-store-');
+    const storageFile = path.join(storageDir, 'state.json');
+
+    const { app, store } = createApp({
+      llmConfig: FAKE_CONFIG,
+      storageFile,
+    });
+
+    const created = store.createFinding(
+      'run_dup_test',
+      {
+        verdict: 'violation',
+        route: 'GET /invoices/:id',
+        reason: 'Missing owner check',
+        cwe: 'CWE-639',
+        severity: 'high',
+        confidence: 'high',
+        explanation: 'No owner check on invoice.',
+        evidence: {
+          file: 'server.js',
+          startLine: 4,
+          endLine: 6,
+          snippet: 'res.json({ id: req.params.id });',
+        },
+        routeLocation: { file: 'server.js', line: 4 },
+        verificationStatus: 'verified',
+      },
+      {
+        route: 'GET /invoices/:id',
+        cwe: 'CWE-639',
+        testFile: '01-get-invoices-id.test.js',
+        assumptions: ['App exported from server.js'],
+        parseStatus: 'ok',
+        comment: {
+          status: 'pending',
+          route: 'GET /invoices/:id',
+          cwe: 'CWE-639',
+          file: 'server.js',
+          startLine: 4,
+          endLine: 6,
+          explanation: 'No owner check on invoice.',
+          suggestedFix: 'Check ownerId === req.user.id.',
+          body: 'CWE-639 on GET /invoices/:id',
+        },
+      },
+    );
+
+    const firstApprove = await request(app)
+      .post(`/api/findings/${created.id}/approve`)
+      .send({ reviewerNote: 'Confirmed' });
+    expect(firstApprove.status).toBe(200);
+    expect(firstApprove.body.finding.comment.status).toBe('approved');
+
+    const secondApprove = await request(app)
+      .post(`/api/findings/${created.id}/approve`)
+      .send({ reviewerNote: 'Duplicate' });
+    expect(secondApprove.status).toBe(409);
+
+    expect(store.getFinding(created.id)?.comment?.status).toBe('approved');
+
+    const auditRes = await request(app).get('/api/audit');
+    expect(auditRes.status).toBe(200);
+    const approvalEvents = (
+      auditRes.body.entries as Array<{
+        type: string;
+        data?: { findingId?: string };
+      }>
+    ).filter((e) => e.type === 'approval' && e.data?.findingId === created.id);
+    expect(approvalEvents).toHaveLength(1);
+  });
 });
