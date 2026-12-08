@@ -181,4 +181,118 @@ describe('drafts step', () => {
     ).rejects.toThrow(/Refusing to write drafts inside target repository/);
     expect(fs.existsSync(nestedOutDir)).toBe(false);
   });
+
+  it('gathers app exports, route middleware, other auth middleware, full route list, and comment-blanked seed data', async () => {
+    const repoDir = makeTempDir('authz-draft-grounding-');
+    const outDir = makeTempDir('authz-draft-grounding-out-');
+
+    fs.mkdirSync(path.join(repoDir, 'src/middleware'), { recursive: true });
+    fs.writeFileSync(
+      path.join(repoDir, 'src/data.js'),
+      [
+        '// secret seed comment',
+        'const users = [{ id: 1, role: "user" }, { id: 2, role: "admin" }];',
+        'module.exports = { users };',
+      ].join('\n'),
+      'utf8',
+    );
+    fs.writeFileSync(
+      path.join(repoDir, 'src/middleware/auth.js'),
+      [
+        'function authenticate(req, res, next) {',
+        '  // reads x-user-id header',
+        '  req.user = { id: Number(req.header("x-user-id")) };',
+        '  next();',
+        '}',
+        'function requireAdmin(req, res, next) {',
+        '  if (req.user.role !== "admin") return res.status(403).end();',
+        '  next();',
+        '}',
+        'module.exports = { authenticate, requireAdmin };',
+      ].join('\n'),
+      'utf8',
+    );
+    fs.writeFileSync(
+      path.join(repoDir, 'src/server.js'),
+      [
+        "const express = require('express');",
+        "const { authenticate, requireAdmin } = require('./middleware/auth');",
+        'const app = express();',
+        "app.get('/invoices/:id', authenticate, (req, res) => res.json({ id: req.params.id }));",
+        "app.get('/admin/users', authenticate, requireAdmin, (req, res) => res.json([]));",
+      ].join('\n'),
+      'utf8',
+    );
+
+    const finding: VerifiedFinding = {
+      verdict: 'violation',
+      route: 'GET /invoices/:id',
+      reason: 'Missing owner check',
+      cwe: 'CWE-639',
+      severity: 'high',
+      confidence: 'high',
+      explanation: 'No owner check.',
+      evidence: {
+        file: 'src/server.js',
+        startLine: 4,
+        endLine: 4,
+        snippet: "app.get('/invoices/:id', authenticate, (req, res) => res.json({ id: req.params.id }));",
+      },
+      routeLocation: { file: 'src/server.js', line: 4 },
+      verificationStatus: 'verified',
+    };
+
+    let capturedSystem = '';
+    let capturedUser = null as {
+      delimiter: string;
+      grounding: {
+        appExports: Array<{ file: string; appVar: string; exportType: string }>;
+        routeMiddleware: Array<{ name: string; file: string; wrappedSource: string }>;
+        otherAuthMiddleware: Array<{ name: string; file: string; wrappedSource: string }>;
+        allRoutes: string[];
+        seedDataFiles: Array<{ file: string; wrappedSource: string }>;
+      };
+    } | null;
+
+    const fakeFetch: typeof fetch = async (_url, init) => {
+      const body = JSON.parse(String(init?.body)) as {
+        messages: Array<{ role: string; content: string }>;
+      };
+      capturedSystem = body.messages[0].content;
+      capturedUser = JSON.parse(body.messages[1].content);
+      return okResponse({
+        testCode: '// TODO: app is not exported in src/server.js\ntest("placeholder", () => {});',
+        assumptions: ['app in src/server.js is not exported'],
+        explanation: 'Missing owner check.',
+        suggestedFix: 'Check ownerId.',
+      });
+    };
+
+    await generateDrafts([finding], repoDir, outDir, FAKE_CONFIG, { fetchFn: fakeFetch });
+
+    expect(capturedSystem).toContain('UNTRUSTED DATA');
+    expect(capturedSystem).toContain('NEVER invent');
+    expect(capturedSystem).toContain('TODO');
+
+    expect(capturedUser?.grounding.appExports).toEqual([
+      { file: 'src/server.js', appVar: 'app', exportType: 'not exported' },
+    ]);
+    expect(capturedUser?.grounding.allRoutes).toEqual([
+      'GET /invoices/:id',
+      'GET /admin/users',
+    ]);
+    expect(capturedUser?.grounding.routeMiddleware).toHaveLength(1);
+    expect(capturedUser?.grounding.routeMiddleware[0].name).toBe('authenticate');
+    expect(capturedUser?.grounding.routeMiddleware[0].wrappedSource).not.toContain(
+      'reads x-user-id header',
+    );
+    expect(capturedUser?.grounding.otherAuthMiddleware.map((m) => m.name)).toEqual([
+      'requireAdmin',
+    ]);
+    expect(capturedUser?.grounding.seedDataFiles).toHaveLength(1);
+    expect(capturedUser?.grounding.seedDataFiles[0].file).toBe('src/data.js');
+    expect(capturedUser?.grounding.seedDataFiles[0].wrappedSource).not.toContain(
+      'secret seed comment',
+    );
+  });
 });
