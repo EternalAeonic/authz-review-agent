@@ -1,6 +1,55 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { sound } from './sounds.ts';
 
-const API_BASE = (import.meta.env.VITE_API_URL ?? '').replace(/\/+$/, '');
+function normalizeApiBase(raw: string | undefined): {
+  baseUrl: string;
+  configError: string | null;
+} {
+  const trimmed = (raw ?? '').trim().replace(/^["']+|["']+$/g, '').trim();
+  if (!trimmed) {
+    if (import.meta.env.DEV) {
+      return { baseUrl: '', configError: null };
+    }
+    return {
+      baseUrl: '',
+      configError:
+        'VITE_API_URL is empty or not configured. Set VITE_API_URL to your backend URL (e.g. https://your-backend.onrender.com).',
+    };
+  }
+  const defaultProto = /^(localhost|127\.0\.0\.1)(:|\/|$)/i.test(trimmed)
+    ? 'http://'
+    : 'https://';
+  const withProto = /^https?:\/\//i.test(trimmed)
+    ? trimmed
+    : `${defaultProto}${trimmed}`;
+  const cleaned = withProto.replace(/\/+$/, '');
+  try {
+    const parsed = new URL(cleaned);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      throw new Error('Invalid protocol');
+    }
+    return { baseUrl: cleaned, configError: null };
+  } catch {
+    return {
+      baseUrl: '',
+      configError: `VITE_API_URL is invalid ("${trimmed}"). Expected a valid http(s) URL.`,
+    };
+  }
+}
+
+const { baseUrl: API_BASE, configError: API_CONFIG_ERROR } = normalizeApiBase(
+  import.meta.env.VITE_API_URL,
+);
+
+async function readJsonSafe<T>(res: Response): Promise<T> {
+  const text = await res.text();
+  if (!text) return {} as T;
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    throw new Error(`HTTP ${res.status} (non-JSON response): ${text.slice(0, 120)}`);
+  }
+}
 
 type Policy =
   | 'owner_only'
@@ -104,6 +153,32 @@ function formatElapsed(ms: number): string {
   return mins > 0 ? `${mins}m ${secs}s` : `${secs}s`;
 }
 
+function SpeakerIcon({ on }: { on: boolean }) {
+  return (
+    <svg
+      width="16"
+      height="16"
+      viewBox="0 0 16 16"
+      fill="none"
+      aria-hidden="true"
+      className="pixel-svg shrink-0"
+    >
+      <path d="M2 6H5L9 3V13L5 10H2V6Z" fill="currentColor" />
+      {on ? (
+        <path
+          d="M11 5H12V11H11V5ZM13 3H14V13H13V3Z"
+          fill="#39ff88"
+        />
+      ) : (
+        <path
+          d="M11 6H12V7H13V6H14V7H13V9H14V10H13V9H12V10H11V9H12V7H11V6Z"
+          fill="#f87171"
+        />
+      )}
+    </svg>
+  );
+}
+
 function PixelShieldIcon() {
   return (
     <svg
@@ -204,8 +279,31 @@ export default function App() {
   const [decidingId, setDecidingId] = useState<string | null>(null);
   const [auditLoading, setAuditLoading] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [soundEnabled, setSoundEnabled] = useState(() => {
+    try {
+      return localStorage.getItem('authz_sound_enabled') === 'true';
+    } catch {
+      return false;
+    }
+  });
+
+  const seenCompletedStepsRef = useRef<Set<string>>(new Set());
+  const seenAskRef = useRef(false);
+  const seenFindingIdsRef = useRef<Set<string>>(new Set());
+  const seenVerifiedIdsRef = useRef<Set<string>>(new Set());
+  const lastErrorRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    sound.setEnabled(soundEnabled);
+    try {
+      localStorage.setItem('authz_sound_enabled', String(soundEnabled));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [soundEnabled]);
 
   async function fetchAudit() {
+    if (API_CONFIG_ERROR) return;
     setAuditLoading(true);
     try {
       const res = await fetch(`${API_BASE}/api/audit`);
@@ -219,6 +317,7 @@ export default function App() {
   }
 
   async function fetchRunEvents(id: string) {
+    if (API_CONFIG_ERROR) return;
     const res = await fetch(`${API_BASE}/api/runs/${id}/events`);
     if (!res.ok) return;
     const data = (await res.json()) as RunEventsResponse;
@@ -260,6 +359,61 @@ export default function App() {
     return () => clearInterval(ticker);
   }, [runData?.status]);
 
+  useEffect(() => {
+    if (!runData) return;
+
+    let playedStep = false;
+    for (const p of runData.plan) {
+      if (p.status === 'completed' && !seenCompletedStepsRef.current.has(p.step)) {
+        seenCompletedStepsRef.current.add(p.step);
+        if (!playedStep) {
+          sound.step();
+          playedStep = true;
+        }
+      }
+    }
+
+    if (
+      runData.status === 'awaiting_ownership_confirmation' &&
+      !seenAskRef.current
+    ) {
+      seenAskRef.current = true;
+      sound.ask();
+    }
+
+    let playedFinding = false;
+    let playedVerified = false;
+    for (const item of runData.findings) {
+      if (!seenFindingIdsRef.current.has(item.id)) {
+        seenFindingIdsRef.current.add(item.id);
+        if (!playedFinding) {
+          sound.finding();
+          playedFinding = true;
+        }
+      }
+      if (
+        item.finding.verificationStatus === 'verified' &&
+        !seenVerifiedIdsRef.current.has(item.id)
+      ) {
+        seenVerifiedIdsRef.current.add(item.id);
+        if (!playedVerified) {
+          sound.verified();
+          playedVerified = true;
+        }
+      }
+    }
+  }, [runData]);
+
+  useEffect(() => {
+    const activeError = errorMsg ?? runData?.error ?? null;
+    if (activeError && activeError !== lastErrorRef.current) {
+      lastErrorRef.current = activeError;
+      sound.error();
+    } else if (!activeError) {
+      lastErrorRef.current = null;
+    }
+  }, [errorMsg, runData?.error]);
+
   const elapsedText = useMemo(() => {
     if (!runData || runData.events.length === 0) return '0s';
     const firstMs = Date.parse(runData.events[0].timestamp);
@@ -282,10 +436,18 @@ export default function App() {
 
   async function handleStartRun(e: React.FormEvent) {
     e.preventDefault();
+    if (API_CONFIG_ERROR) {
+      setErrorMsg(API_CONFIG_ERROR);
+      return;
+    }
     setErrorMsg(null);
     setStarting(true);
     setRuleChoices({});
     setRunData(null);
+    seenCompletedStepsRef.current = new Set();
+    seenAskRef.current = false;
+    seenFindingIdsRef.current = new Set();
+    seenVerifiedIdsRef.current = new Set();
 
     try {
       let payload: { repoPath: string } | { projectId: string };
@@ -301,7 +463,7 @@ export default function App() {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ owner: parts[0], repo: parts[1] }),
         });
-        const projBody = (await projRes.json()) as { projectId?: string; error?: string };
+        const projBody = await readJsonSafe<{ projectId?: string; error?: string }>(projRes);
         if (!projRes.ok || !projBody.projectId) {
           setErrorMsg(projBody.error ?? 'Failed to fetch GitHub repo');
           return;
@@ -316,12 +478,13 @@ export default function App() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
-      const body = (await res.json()) as { runId?: string; error?: string };
+      const body = await readJsonSafe<{ runId?: string; error?: string }>(res);
       if (!res.ok || !body.runId) {
         setErrorMsg(body.error ?? 'Failed to start run');
         return;
       }
       setRunId(body.runId);
+      sound.start();
       await fetchRunEvents(body.runId);
       await fetchAudit();
     } catch (err) {
@@ -333,6 +496,7 @@ export default function App() {
 
   async function handleStopRun() {
     if (!runId) return;
+    sound.stop();
     setErrorMsg(null);
     setStopping(true);
     try {
@@ -342,7 +506,7 @@ export default function App() {
         body: '{}',
       });
       if (!res.ok) {
-        const body = (await res.json()) as { error?: string };
+        const body = await readJsonSafe<{ error?: string }>(res);
         setErrorMsg(body.error ?? 'Failed to stop run');
       }
       await fetchRunEvents(runId);
@@ -373,7 +537,7 @@ export default function App() {
         body: JSON.stringify({ rules: confirmed }),
       });
       if (!res.ok) {
-        const body = (await res.json()) as { error?: string };
+        const body = await readJsonSafe<{ error?: string }>(res);
         setErrorMsg(body.error ?? 'Failed to confirm ownership');
         return;
       }
@@ -397,9 +561,14 @@ export default function App() {
         body: '{}',
       });
       if (!res.ok) {
-        const body = (await res.json()) as { error?: string };
+        const body = await readJsonSafe<{ error?: string }>(res);
         setErrorMsg(body.error ?? `Failed to ${action} finding`);
         return;
+      }
+      if (action === 'approve') {
+        sound.approve();
+      } else {
+        sound.reject();
       }
       if (runId) {
         await fetchRunEvents(runId);
@@ -411,7 +580,14 @@ export default function App() {
   }
 
   return (
-    <div className="cyber-bg text-[14px] text-slate-200">
+    <div
+      className="cyber-bg text-[14px] text-slate-200"
+      onClickCapture={(e) => {
+        if ((e.target as HTMLElement | null)?.closest('button')) {
+          sound.click();
+        }
+      }}
+    >
       <div className="cyber-scanlines" aria-hidden="true" />
       <div className="relative z-10 mx-auto max-w-5xl space-y-6 px-4 py-8">
         <header className="pixel-card flex flex-wrap items-center justify-between gap-4 p-5">
@@ -426,16 +602,27 @@ export default function App() {
               </p>
             </div>
           </div>
-          {runId && (
+          <div className="flex items-center gap-3">
             <button
               type="button"
-              onClick={handleStopRun}
-              disabled={stopping || runData?.status === 'stopped'}
-              className="font-cyber-mono border-2 border-[#f87171] bg-red-950/80 px-5 py-2 text-sm font-bold text-[#f87171] hover:bg-red-900/80 disabled:cursor-not-allowed disabled:opacity-50"
+              onClick={() => setSoundEnabled((v) => !v)}
+              aria-pressed={soundEnabled}
+              className="font-cyber-mono inline-flex items-center gap-2 border border-slate-700 bg-[#0a0e1a] px-3 py-2 text-xs font-medium text-slate-200 hover:border-[#22d3ee]"
             >
-              {stopping ? 'STOPPING…' : 'STOP RUN'}
+              <SpeakerIcon on={soundEnabled} />
+              Sound: {soundEnabled ? 'on' : 'off'}
             </button>
-          )}
+            {runId && (
+              <button
+                type="button"
+                onClick={handleStopRun}
+                disabled={stopping || runData?.status === 'stopped'}
+                className="font-cyber-mono border-2 border-[#f87171] bg-red-950/80 px-5 py-2 text-sm font-bold text-[#f87171] hover:bg-red-900/80 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {stopping ? 'STOPPING…' : 'STOP RUN'}
+              </button>
+            )}
+          </div>
         </header>
 
         {/* Persistent Approval Banner */}
@@ -447,12 +634,13 @@ export default function App() {
           Nothing is posted to GitHub until you approve.
         </div>
 
-        {errorMsg && (
+        {(API_CONFIG_ERROR || errorMsg) && (
           <div
             role="alert"
             className="pixel-card border-[#f87171] bg-red-950/90 px-4 py-3 text-sm text-[#f87171]"
           >
-            <strong className="font-cyber-mono font-bold">ERROR:</strong> {errorMsg}
+            <strong className="font-cyber-mono font-bold">ERROR:</strong>{' '}
+            {API_CONFIG_ERROR ?? errorMsg}
           </div>
         )}
 
