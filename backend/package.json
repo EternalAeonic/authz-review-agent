@@ -7,6 +7,7 @@
     "analysis": "tsc && node dist/src/analysis/cli.js",
     "analyze": "tsc && node dist/src/analyzer/cli.js",
     "context": "tsc && node dist/src/context/cli.js",
+    "drafts": "tsc && node dist/src/drafts/cli.js",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "ownership": "tsc && node dist/src/ownership/cli.js"
