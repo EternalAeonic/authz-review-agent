@@ -230,4 +230,64 @@ describe('analysis step', () => {
 
     expect(outcome.status).toBe('unverified');
   });
+
+  it('verifyEvidence verifies comment-blanked snippets with block comments in range', () => {
+    const repoDir = makeTempRepo({
+      'handler.js': [
+        'function getInvoice(req, res) {',
+        '  /* multi-line',
+        '     block comment */',
+        '  const id = req.params.id;',
+        '  return res.json({ id });',
+        '}',
+      ].join('\n'),
+    });
+
+    const outcome = verifyEvidence(
+      {
+        file: 'handler.js',
+        startLine: 1,
+        endLine: 5,
+        snippet: [
+          'function getInvoice(req, res) {',
+          '',
+          '',
+          '  const id = req.params.id;',
+          '  return res.json({ id });',
+        ].join('\n'),
+      },
+      repoDir,
+    );
+
+    expect(outcome).toEqual({ status: 'verified' });
+  });
+
+  it('verifyEvidence rejects altered code even after comment blanking', () => {
+    const repoDir = makeTempRepo({
+      'handler.js': [
+        'function getInvoice(req, res) {',
+        '  /* comment */',
+        '  const id = req.params.id;',
+        '  return res.json({ id });',
+        '}',
+      ].join('\n'),
+    });
+
+    const outcome = verifyEvidence(
+      {
+        file: 'handler.js',
+        startLine: 1,
+        endLine: 4,
+        snippet: [
+          'function getInvoice(req, res) {',
+          '',
+          '  const id = req.user.id;',
+          '  return res.json({ id });',
+        ].join('\n'),
+      },
+      repoDir,
+    );
+
+    expect(outcome.status).toBe('unverified');
+  });
 });

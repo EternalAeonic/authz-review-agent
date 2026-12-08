@@ -31,7 +31,7 @@ function resolveSafeRepoFile(realRepoRoot: string, relFile: string): string | nu
   return realTarget;
 }
 
-function blankCommentsPreservingLines(code: string, filePath: string): string {
+export function blankCommentsPreservingLines(code: string, filePath: string): string {
   const isTs = filePath.endsWith('.ts') || filePath.endsWith('.mts') || filePath.endsWith('.cts');
   const plugins: ParserPlugin[] = isTs ? ['typescript'] : [];
 

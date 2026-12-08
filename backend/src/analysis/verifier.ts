@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { blankCommentsPreservingLines } from '../context/index.js';
 import type { FindingEvidence } from './schemas.js';
 
 export type VerificationOutcome =
@@ -31,8 +32,7 @@ function normalizeForCompare(text: string): string {
   return text
     .split(/\r?\n/)
     .map((line) => line.trimEnd())
-    .join('\n')
-    .trimEnd();
+    .join('\n');
 }
 
 export function verifyEvidence(
@@ -64,7 +64,17 @@ export function verifyEvidence(
     };
   }
 
-  const lines = content.split(/\r?\n/);
+  let blankedContent: string;
+  try {
+    blankedContent = blankCommentsPreservingLines(content, safePath);
+  } catch {
+    return {
+      status: 'unverified',
+      reason: `Could not parse '${evidence.file}' for comment blanking`,
+    };
+  }
+
+  const lines = blankedContent.split(/\r?\n/);
   if (
     evidence.startLine < 1 ||
     evidence.endLine > lines.length ||
