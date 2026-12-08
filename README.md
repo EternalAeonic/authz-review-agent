@@ -8,7 +8,7 @@ Built for the AI Agents Hackathon, **Theme 5: Coding & DevOps Agents**.
 
 - **Repo:** https://github.com/EternalAeonic/authz-review-agent
 - **Frontend (Vercel):** https://authz-review-agent-pjjl.vercel.app
-- **Backend (Render):** [FILL IN: URL and current status. See [Deployment status](#deployment-status).]
+- **Backend (Render):** hosted LLM calls timed out in final testing, so full runs are shown in the demo video. See [Deployment status](#deployment-status).
 - **Demo video:** [FILL IN: link]
 - **Team:** [FILL IN: names and roles]
 
@@ -248,7 +248,7 @@ Raw outputs for every run, including the failed ones, are in `eval/results/nodeg
 
 ### Not done
 
-- **Baseline comparison.** [FILL IN: either results from a free scanner such as Semgrep OSS on NodeGoat, or write "No baseline scanner comparison was run."]
+- **Baseline comparison.** No baseline scanner comparison was run.
 - **Precision beyond this key.** "0 extras" means no findings outside the three key entries in these two bug classes. It does not prove NodeGoat has no other authorization issues, because the key is a list of known bugs, not a full audit.
 - **Draft test quality** has not been scored or executed.
 - **Other applications.** Results are from one app and three completed runs.
@@ -350,7 +350,7 @@ npm --prefix backend run build
 - **Backend:** deployed on Render, but in final testing **hosted LLM calls timed out after 90 seconds**, while the same code finishes in seconds locally (a full NodeGoat run takes about 27 to 32 seconds). We did not find the cause before the deadline. Possible causes we did not rule out: cold starts or request limits on the hosting tier, environment configuration, or long-running requests.
 - **The demo video was recorded locally** for that reason.
 
-[FILL IN: update this section if the hosted backend works by submission time.]
+Live link: UI only; full runs are shown in the demo video.
 
 ## 13. Built vs upstream
 
