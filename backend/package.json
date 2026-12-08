@@ -7,11 +7,13 @@
     "analyze": "tsc && node dist/src/analyzer/cli.js",
     "context": "tsc && node dist/src/context/cli.js",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "ownership": "tsc && node dist/src/ownership/cli.js"
   },
   "dependencies": {
     "@babel/parser": "7.28.0",
-    "@babel/traverse": "7.28.0"
+    "@babel/traverse": "7.28.0",
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@types/babel__traverse": "7.28.0",
