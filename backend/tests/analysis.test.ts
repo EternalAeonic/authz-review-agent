@@ -458,4 +458,50 @@ describe('analysis step', () => {
     expect(result.findings[0].routeLocation).toEqual({ file: 'app.js', line: 3 });
     expect(result.verdicts[0].route).toBe('GET /items/:id');
   });
+
+  it('never sends comments like "Fix for A4 Insecure DOR" in the analysis prompt', async () => {
+    const repoDir = makeTempRepo({
+      'app.js': [
+        "const express = require('express');",
+        'const app = express();',
+        'function auth(req, res, next) {',
+        '  // Fix for A4 Insecure DOR',
+        '  next();',
+        '}',
+        "app.get('/items/:id', auth, (req, res) => {",
+        '  /* Fix for A4 Insecure DOR */',
+        '  res.json(db.get(req.params.id));',
+        '});',
+      ].join('\n'),
+    });
+
+    const rules: OwnershipRule[] = [
+      {
+        resource: 'items',
+        routes: ['GET /items/:id'],
+        ownerField: 'ownerId',
+        policy: 'owner_only',
+        evidence: [{ sourceId: 'src_1', lines: [7] }],
+        question: 'Owner only?',
+      },
+    ];
+
+    const context = buildContext(listRoutes(repoDir), repoDir);
+    let capturedPrompt = '';
+    const fakeFetch: typeof fetch = async (_url, init) => {
+      capturedPrompt = String(init?.body);
+      return okResponse({
+        verdict: 'satisfied',
+        route: 'GET /items/:id',
+        reason: 'ok',
+      });
+    };
+
+    await analyzeAuthorization(context, rules, repoDir, FAKE_CONFIG, {
+      fetchFn: fakeFetch,
+    });
+
+    expect(capturedPrompt).not.toContain('Fix for A4 Insecure DOR');
+    expect(capturedPrompt).toContain('9:   res.json(db.get(req.params.id));');
+  });
 });

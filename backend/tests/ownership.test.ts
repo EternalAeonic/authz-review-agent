@@ -2,7 +2,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { ContextResult } from '../src/context/index.js';
+import { listRoutes } from '../src/analyzer/index.js';
+import { buildContext, type ContextResult } from '../src/context/index.js';
 import {
   inferOwnership,
   loadLlmConfig,
@@ -260,5 +261,37 @@ describe('ownership inference', () => {
     expect(confirmed[0].policy).toBe('owner_only');
     expect(confirmed[1].resource).toBe('admin');
     expect(confirmed[1].policy).toBe('admin_only');
+  });
+
+  it('never sends comments like "Fix for A4 Insecure DOR" in the ownership prompt', async () => {
+    const dir = makeTempDir('authz-own-nocomments-');
+    fs.writeFileSync(
+      path.join(dir, 'app.js'),
+      [
+        "const express = require('express');",
+        'const app = express();',
+        'function auth(req, res, next) {',
+        '  /* Fix for A4 Insecure DOR */',
+        '  next();',
+        '}',
+        "app.get('/items/:id', auth, (req, res) => {",
+        '  // Fix for A4 Insecure DOR',
+        '  res.json({ id: req.params.id });',
+        '});',
+      ].join('\n'),
+      'utf8',
+    );
+
+    const context = buildContext(listRoutes(dir), dir);
+    let capturedPrompt = '';
+    const fakeFetch: typeof fetch = async (_url, init) => {
+      capturedPrompt = String(init?.body);
+      return okResponse({ rules: [] });
+    };
+
+    await inferOwnership(context, SAMPLE_CONFIG, { fetchFn: fakeFetch });
+
+    expect(capturedPrompt).not.toContain('Fix for A4 Insecure DOR');
+    expect(capturedPrompt).toContain('9:   res.json({ id: req.params.id });');
   });
 });
