@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { VerifiedFinding } from '../src/analysis/index.js';
-import type { LlmConfig } from '../src/ownership/index.js';
+import type { LlmConfig, OwnershipRule } from '../src/ownership/index.js';
 import { generateDrafts } from '../src/drafts/index.js';
 
 const tempDirs: string[] = [];
@@ -73,6 +73,17 @@ const UNVERIFIED_FINDING: VerifiedFinding = {
   verificationReason: 'Snippet does not match',
 };
 
+const SAMPLE_RULES: OwnershipRule[] = [
+  {
+    resource: 'invoices',
+    routes: ['GET /invoices/:id'],
+    ownerField: 'ownerId',
+    policy: 'owner_only',
+    evidence: [{ sourceId: 'src_1', lines: [11] }],
+    question: 'Owner only?',
+  },
+];
+
 describe('drafts step', () => {
   it('drafts only verified findings, skips unverified ones, and builds comment metadata in code', async () => {
     const repoDir = makeTempDir('authz-draft-repo-');
@@ -102,6 +113,7 @@ describe('drafts step', () => {
 
     const result = await generateDrafts(
       [VERIFIED_FINDING, UNVERIFIED_FINDING],
+      SAMPLE_RULES,
       repoDir,
       outDir,
       FAKE_CONFIG,
@@ -152,6 +164,7 @@ describe('drafts step', () => {
 
     const result = await generateDrafts(
       [VERIFIED_FINDING],
+      SAMPLE_RULES,
       repoDir,
       outDir,
       FAKE_CONFIG,
@@ -175,9 +188,14 @@ describe('drafts step', () => {
       });
 
     await expect(
-      generateDrafts([VERIFIED_FINDING], repoDir, nestedOutDir, FAKE_CONFIG, {
-        fetchFn: fakeFetch,
-      }),
+      generateDrafts(
+        [VERIFIED_FINDING],
+        SAMPLE_RULES,
+        repoDir,
+        nestedOutDir,
+        FAKE_CONFIG,
+        { fetchFn: fakeFetch },
+      ),
     ).rejects.toThrow(/Refusing to write drafts inside target repository/);
     expect(fs.existsSync(nestedOutDir)).toBe(false);
   });
@@ -268,7 +286,9 @@ describe('drafts step', () => {
       });
     };
 
-    await generateDrafts([finding], repoDir, outDir, FAKE_CONFIG, { fetchFn: fakeFetch });
+    await generateDrafts([finding], SAMPLE_RULES, repoDir, outDir, FAKE_CONFIG, {
+      fetchFn: fakeFetch,
+    });
 
     expect(capturedSystem).toContain('UNTRUSTED DATA');
     expect(capturedSystem).toContain('NEVER invent');
@@ -294,5 +314,58 @@ describe('drafts step', () => {
     expect(capturedUser?.grounding.seedDataFiles[0].wrappedSource).not.toContain(
       'secret seed comment',
     );
+  });
+
+  it('sends the matching confirmed rule to the model and skips findings with no matching rule', async () => {
+    const repoDir = makeTempDir('authz-draft-rule-repo-');
+    const outDir = makeTempDir('authz-draft-rule-out-');
+
+    const findingWithNoRule: VerifiedFinding = {
+      ...VERIFIED_FINDING,
+      route: 'DELETE /invoices/:id',
+    };
+
+    let capturedSystem = '';
+    let capturedRule = null as OwnershipRule | null;
+    let calls = 0;
+
+    const fakeFetch: typeof fetch = async (_url, init) => {
+      calls++;
+      const body = JSON.parse(String(init?.body)) as {
+        messages: Array<{ role: string; content: string }>;
+      };
+      capturedSystem = body.messages[0].content;
+      const user = JSON.parse(body.messages[1].content) as {
+        confirmedRule: OwnershipRule;
+      };
+      capturedRule = user.confirmedRule;
+      return okResponse({
+        testCode: 'test("enforces owner_only", () => {});',
+        assumptions: ['Uses ownerId check'],
+        explanation: 'Missing ownerId check.',
+        suggestedFix: 'Enforce owner_only using ownerId.',
+      });
+    };
+
+    const result = await generateDrafts(
+      [VERIFIED_FINDING, findingWithNoRule],
+      SAMPLE_RULES,
+      repoDir,
+      outDir,
+      FAKE_CONFIG,
+      { fetchFn: fakeFetch },
+    );
+
+    expect(calls).toBe(1);
+    expect(capturedSystem).toContain('confirmedRule');
+    expect(capturedRule).toEqual(SAMPLE_RULES[0]);
+    expect(result.drafts).toHaveLength(1);
+    expect(result.skipped).toEqual([
+      {
+        route: 'DELETE /invoices/:id',
+        cwe: 'CWE-639',
+        reason: 'No confirmed rule for route',
+      },
+    ]);
   });
 });

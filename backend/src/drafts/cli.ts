@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import {
+  ConfirmedRulesInputSchema,
   ViolationVerdictSchema,
   type VerifiedFinding,
 } from '../analysis/schemas.js';
@@ -27,25 +28,31 @@ const AnalysisInputSchema = z.union([
 async function main(): Promise<void> {
   const repoArg = process.argv[2];
   const analysisArg = process.argv[3];
-  const outArg = process.argv[4];
+  const rulesArg = process.argv[4];
+  const outArg = process.argv[5];
 
-  if (!repoArg || !analysisArg || !outArg) {
+  if (!repoArg || !analysisArg || !rulesArg || !outArg) {
     console.error(
-      'Usage: npm run drafts -- <repoDirectory> <analysis.json> <outputDirectory>',
+      'Usage: npm run drafts -- <repoDirectory> <analysis.json> <confirmedRules.json> <outputDirectory>',
     );
     process.exit(1);
   }
 
   const repoDir = path.resolve(process.cwd(), repoArg);
   const analysisPath = path.resolve(process.cwd(), analysisArg);
+  const rulesPath = path.resolve(process.cwd(), rulesArg);
   const outputDir = path.resolve(process.cwd(), outArg);
 
   const rawAnalysis = JSON.parse(fs.readFileSync(analysisPath, 'utf8')) as unknown;
   const { findings } = AnalysisInputSchema.parse(rawAnalysis);
 
+  const rawRules = JSON.parse(fs.readFileSync(rulesPath, 'utf8')) as unknown;
+  const { rules } = ConfirmedRulesInputSchema.parse(rawRules);
+
   const config = loadLlmConfig();
   const result = await generateDrafts(
     findings as VerifiedFinding[],
+    rules,
     repoDir,
     outputDir,
     config,
