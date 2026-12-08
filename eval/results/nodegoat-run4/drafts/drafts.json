@@ -1,0 +1,71 @@
+{
+  "drafts": [
+    {
+      "route": "GET /benefits",
+      "cwe": "CWE-862",
+      "testFile": "01-get-benefits.test.js",
+      "assumptions": [
+        "App is exported from server.js",
+        "Authentication uses express-session cookies",
+        "Seed data includes non-admin user 'user1' with ID 2"
+      ],
+      "parseStatus": "ok",
+      "comment": {
+        "status": "pending",
+        "route": "GET /benefits",
+        "cwe": "CWE-862",
+        "file": "app/routes/session.js",
+        "startLine": 36,
+        "endLine": 42,
+        "explanation": "The route GET /benefits is intended to be restricted to administrators only per the confirmed security policy. However, the route currently only uses isLoggedIn middleware rather than the required isAdminUserMiddleware, allowing any authenticated standard user to access the benefits management resource.",
+        "suggestedFix": "Update the route definition in app/routes/index.js for GET /benefits to use isAdminUserMiddleware instead of isLoggedInMiddleware.",
+        "body": "**CWE-862** on `GET /benefits` (`app/routes/session.js:36-42`)\n\nThe route GET /benefits is intended to be restricted to administrators only per the confirmed security policy. However, the route currently only uses isLoggedIn middleware rather than the required isAdminUserMiddleware, allowing any authenticated standard user to access the benefits management resource.\n\n**Suggested fix:** Update the route definition in app/routes/index.js for GET /benefits to use isAdminUserMiddleware instead of isLoggedInMiddleware."
+      }
+    },
+    {
+      "route": "POST /benefits",
+      "cwe": "CWE-862",
+      "testFile": "02-post-benefits.test.js",
+      "assumptions": [
+        "App is exported from server.js or test setup",
+        "Authentication uses express-session with cookies managed via supertest agents",
+        "Seed data includes a regular user with username user1 and password User1_123"
+      ],
+      "parseStatus": "ok",
+      "comment": {
+        "status": "pending",
+        "route": "POST /benefits",
+        "cwe": "CWE-862",
+        "file": "app/routes/session.js",
+        "startLine": 36,
+        "endLine": 42,
+        "explanation": "The POST /benefits endpoint is intended to be restricted to administrators only, but currently only checks whether a user is logged in via isLoggedIn instead of checking for administrative privileges via isAdminUserMiddleware. This allows any authenticated regular user to perform administrative actions on benefits.",
+        "suggestedFix": "Update the route definition for POST /benefits in app/routes/index.js to use isAdminUserMiddleware instead of isLoggedInMiddleware.",
+        "body": "**CWE-862** on `POST /benefits` (`app/routes/session.js:36-42`)\n\nThe POST /benefits endpoint is intended to be restricted to administrators only, but currently only checks whether a user is logged in via isLoggedIn instead of checking for administrative privileges via isAdminUserMiddleware. This allows any authenticated regular user to perform administrative actions on benefits.\n\n**Suggested fix:** Update the route definition for POST /benefits in app/routes/index.js to use isAdminUserMiddleware instead of isLoggedInMiddleware."
+      }
+    },
+    {
+      "route": "GET /allocations/:userId",
+      "cwe": "CWE-639",
+      "testFile": "03-get-allocations-userid.test.js",
+      "assumptions": [
+        "App is exported from server.js or needs to be testable via supertest.",
+        "Authentication uses session cookies managed via express-session.",
+        "Seed data includes user1 with ID 2 and user2 with ID 3."
+      ],
+      "parseStatus": "ok",
+      "comment": {
+        "status": "pending",
+        "route": "GET /allocations/:userId",
+        "cwe": "CWE-639",
+        "file": "app/routes/allocations.js",
+        "startLine": 11,
+        "endLine": 31,
+        "explanation": "The GET /allocations/:userId route allows any authenticated user to supply an arbitrary userId parameter and view that user's allocations directly without verifying ownership or administrative privileges, leading to an Insecure Direct Object Reference (IDOR) vulnerability.",
+        "suggestedFix": "Modify the allocations handler for GET /allocations/:userId to check whether req.session.userId equals req.params.userId or if the user has administrative privileges (isAdmin), returning a 403 Forbidden response otherwise.",
+        "body": "**CWE-639** on `GET /allocations/:userId` (`app/routes/allocations.js:11-31`)\n\nThe GET /allocations/:userId route allows any authenticated user to supply an arbitrary userId parameter and view that user's allocations directly without verifying ownership or administrative privileges, leading to an Insecure Direct Object Reference (IDOR) vulnerability.\n\n**Suggested fix:** Modify the allocations handler for GET /allocations/:userId to check whether req.session.userId equals req.params.userId or if the user has administrative privileges (isAdmin), returning a 403 Forbidden response otherwise."
+      }
+    }
+  ],
+  "skipped": []
+}

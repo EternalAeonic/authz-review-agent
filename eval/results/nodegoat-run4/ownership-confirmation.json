@@ -1,0 +1,231 @@
+{
+  "rules": [
+    {
+      "resource": "index",
+      "routes": [
+        "GET /"
+      ],
+      "ownerField": null,
+      "policy": "public",
+      "evidence": [
+        {
+          "sourceId": "src_1",
+          "lines": [
+            259,
+            260,
+            261
+          ]
+        }
+      ],
+      "question": "Is GET / public?"
+    },
+    {
+      "resource": "dashboard",
+      "routes": [
+        "GET /dashboard"
+      ],
+      "ownerField": "userId",
+      "policy": "owner_only",
+      "evidence": [
+        {
+          "sourceId": "src_1",
+          "lines": [
+            259,
+            260,
+            261
+          ]
+        }
+      ],
+      "question": "Is GET /dashboard owner_only?"
+    },
+    {
+      "resource": "profile",
+      "routes": [
+        "GET /profile",
+        "POST /profile"
+      ],
+      "ownerField": "userId",
+      "policy": "owner_only",
+      "evidence": [
+        {
+          "sourceId": "src_8",
+          "lines": [
+            14,
+            15,
+            16,
+            20
+          ]
+        },
+        {
+          "sourceId": "src_9",
+          "lines": [
+            78,
+            79,
+            80,
+            82,
+            83
+          ]
+        }
+      ],
+      "question": "Should users only be allowed to view and update their own profile?"
+    },
+    {
+      "resource": "contributions",
+      "routes": [
+        "GET /contributions",
+        "POST /contributions"
+      ],
+      "ownerField": "userId",
+      "policy": "owner_only",
+      "evidence": [
+        {
+          "sourceId": "src_10",
+          "lines": [
+            13,
+            14,
+            15,
+            17
+          ]
+        },
+        {
+          "sourceId": "src_11",
+          "lines": [
+            42,
+            43,
+            44,
+            65
+          ]
+        }
+      ],
+      "question": "Should users only be able to view and update their own contributions?"
+    },
+    {
+      "resource": "benefits",
+      "routes": [
+        "GET /benefits",
+        "POST /benefits"
+      ],
+      "ownerField": null,
+      "policy": "admin_only",
+      "evidence": [
+        {
+          "sourceId": "src_3",
+          "lines": [
+            117
+          ]
+        },
+        {
+          "sourceId": "src_12",
+          "lines": [
+            15,
+            21,
+            22
+          ]
+        }
+      ],
+      "question": "Should access to benefits management be restricted to administrators only?"
+    },
+    {
+      "resource": "allocations",
+      "routes": [
+        "GET /allocations/:userId"
+      ],
+      "ownerField": "userId",
+      "policy": "owner_only",
+      "evidence": [
+        {
+          "sourceId": "src_14",
+          "lines": [
+            16,
+            17,
+            18,
+            23
+          ]
+        }
+      ],
+      "question": "Should users only be able to view their own allocations unless they are an admin?"
+    },
+    {
+      "resource": "memos",
+      "routes": [
+        "GET /memos",
+        "POST /memos"
+      ],
+      "ownerField": null,
+      "policy": "any_logged_in",
+      "evidence": [
+        {
+          "sourceId": "src_15",
+          "lines": [
+            21,
+            22,
+            23,
+            25
+          ]
+        },
+        {
+          "sourceId": "src_16",
+          "lines": [
+            11,
+            13
+          ]
+        }
+      ],
+      "question": "Should any logged in user be able to view and add memos?"
+    },
+    {
+      "resource": "learn",
+      "routes": [
+        "GET /learn"
+      ],
+      "ownerField": null,
+      "policy": "any_logged_in",
+      "evidence": [
+        {
+          "sourceId": "src_17",
+          "lines": [
+            70,
+            72
+          ]
+        }
+      ],
+      "question": "Should users be required to be logged in to access the learn redirect feature?"
+    },
+    {
+      "resource": "research",
+      "routes": [
+        "GET /research"
+      ],
+      "ownerField": null,
+      "policy": "any_logged_in",
+      "evidence": [
+        {
+          "sourceId": "src_18",
+          "lines": [
+            12,
+            15
+          ]
+        }
+      ],
+      "question": "Should users be logged in to access the research stock lookup feature?"
+    },
+    {
+      "resource": "tutorial",
+      "routes": [
+        "GET /tutorial"
+      ],
+      "ownerField": null,
+      "policy": "public",
+      "evidence": [
+        {
+          "sourceId": "src_19",
+          "lines": [
+            8,
+            10
+          ]
+        }
+      ],
+      "question": "Should the tutorial route be publicly accessible without authentication?"
+    }
+  ]
+}
