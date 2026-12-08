@@ -1,12 +1,15 @@
 import _traverse from '@babel/traverse';
 import * as t from '@babel/types';
 import type {
+  CallableRef,
+  ConstructorDef,
   ExtractedFile,
   FunctionDef,
   ImportBinding,
   RawAppCall,
   RawRoute,
   RawUse,
+  SourceSpan,
   UnsupportedItem,
   UseArg,
 } from './types.js';
@@ -47,14 +50,23 @@ function getStaticString(node: t.Node): string | null {
   return null;
 }
 
+function spanFromNode(file: string, node: t.Node): SourceSpan | undefined {
+  if (!node.loc) return undefined;
+  return {
+    file,
+    startLine: node.loc.start.line,
+    endLine: node.loc.end.line,
+  };
+}
+
 function describeCallable(
   node: t.Node,
   file: string,
   line: number,
   unsupported: UnsupportedItem[],
-): { items: string[]; ok: boolean } {
+): { items: CallableRef[]; ok: boolean } {
   if (t.isArrayExpression(node)) {
-    const collected: string[] = [];
+    const collected: CallableRef[] = [];
     for (const elem of node.elements) {
       if (!elem || t.isSpreadElement(elem)) {
         unsupported.push({ file, line, reason: 'Spread or hole in middleware array' });
@@ -68,13 +80,13 @@ function describeCallable(
   }
 
   if (t.isIdentifier(node)) {
-    return { items: [node.name], ok: true };
+    return { items: [{ name: node.name, originFile: file }], ok: true };
   }
 
   if (t.isMemberExpression(node)) {
     const dotted = getDottedName(node);
     if (dotted) {
-      return { items: [dotted], ok: true };
+      return { items: [{ name: dotted, originFile: file }], ok: true };
     }
     unsupported.push({ file, line, reason: 'Computed member expression in middleware/handler' });
     return { items: [], ok: false };
@@ -83,18 +95,30 @@ function describeCallable(
   if (t.isCallExpression(node)) {
     const calleeName = getDottedName(node.callee);
     if (calleeName) {
-      return { items: [calleeName], ok: true };
+      return { items: [{ name: calleeName, originFile: file }], ok: true };
     }
     unsupported.push({ file, line, reason: 'Unresolvable call expression in middleware/handler' });
     return { items: [], ok: false };
   }
 
   if (t.isArrowFunctionExpression(node)) {
-    return { items: ['<inline>'], ok: true };
+    return {
+      items: [{ name: '<inline>', originFile: file, inlineLoc: spanFromNode(file, node) }],
+      ok: true,
+    };
   }
 
   if (t.isFunctionExpression(node)) {
-    return { items: [node.id?.name ?? '<inline>'], ok: true };
+    return {
+      items: [
+        {
+          name: node.id?.name ?? '<inline>',
+          originFile: file,
+          inlineLoc: spanFromNode(file, node),
+        },
+      ],
+      ok: true,
+    };
   }
 
   unsupported.push({
@@ -141,11 +165,85 @@ function extractParamNames(fnNode: t.Function): string[] {
   return fnNode.params.map((p) => (t.isIdentifier(p) ? p.name : ''));
 }
 
+function extractClassConstructor(
+  name: string,
+  classNode: t.Class,
+): ConstructorDef {
+  const methods = new Map<string, { startLine: number; endLine: number } | string>();
+  for (const elem of classNode.body.body) {
+    if (t.isClassMethod(elem) && t.isIdentifier(elem.key) && elem.loc) {
+      methods.set(elem.key.name, {
+        startLine: elem.loc.start.line,
+        endLine: elem.loc.end.line,
+      });
+    } else if (
+      t.isClassProperty(elem) &&
+      t.isIdentifier(elem.key) &&
+      elem.value
+    ) {
+      if (
+        (t.isArrowFunctionExpression(elem.value) || t.isFunctionExpression(elem.value)) &&
+        elem.value.loc
+      ) {
+        methods.set(elem.key.name, {
+          startLine: elem.value.loc.start.line,
+          endLine: elem.value.loc.end.line,
+        });
+      } else if (t.isIdentifier(elem.value)) {
+        methods.set(elem.key.name, elem.value.name);
+      }
+    }
+  }
+  return { name, methods };
+}
+
+function extractThisMethodsFromFunction(
+  name: string,
+  fnNode: t.Function,
+): ConstructorDef | null {
+  if (!t.isBlockStatement(fnNode.body)) return null;
+  const methods = new Map<string, { startLine: number; endLine: number } | string>();
+
+  for (const stmt of fnNode.body.body) {
+    if (!t.isExpressionStatement(stmt) || !t.isAssignmentExpression(stmt.expression)) {
+      continue;
+    }
+    const { left, right } = stmt.expression;
+    if (
+      !t.isMemberExpression(left) ||
+      !t.isThisExpression(left.object) ||
+      left.computed ||
+      !t.isIdentifier(left.property)
+    ) {
+      continue;
+    }
+
+    if (
+      (t.isFunctionExpression(right) || t.isArrowFunctionExpression(right)) &&
+      right.loc
+    ) {
+      methods.set(left.property.name, {
+        startLine: right.loc.start.line,
+        endLine: right.loc.end.line,
+      });
+    } else if (t.isIdentifier(right)) {
+      methods.set(left.property.name, right.name);
+    }
+  }
+
+  return methods.size > 0 ? { name, methods } : null;
+}
+
 export function extractFile(ast: t.File, file: string): ExtractedFile {
   const routerVars = new Set<string>();
   let defaultExport: string | null = null;
   const namedExports = new Map<string, string>();
   const imports = new Map<string, ImportBinding>();
+  const symbolLocations = new Map<string, SourceSpan>();
+  const aliases = new Map<string, string>();
+  const instances = new Map<string, string>();
+  const constructors = new Map<string, ConstructorDef>();
+  const objectProps = new Map<string, Map<string, SourceSpan | string>>();
   const routes: RawRoute[] = [];
   const uses: RawUse[] = [];
   const appCalls: RawAppCall[] = [];
@@ -184,7 +282,9 @@ export function extractFile(ast: t.File, file: string): ExtractedFile {
     const existing = trackedFnNodes.get(fnNode);
     if (existing) return existing;
 
-    const id = preferredId ?? (t.isFunctionDeclaration(fnNode) && fnNode.id ? fnNode.id.name : `#fn${fnCounter++}`);
+    const id =
+      preferredId ??
+      (t.isFunctionDeclaration(fnNode) && fnNode.id ? fnNode.id.name : `#fn${fnCounter++}`);
     const fnDef: FunctionDef = {
       id,
       params: extractParamNames(fnNode),
@@ -194,6 +294,17 @@ export function extractFile(ast: t.File, file: string): ExtractedFile {
     };
     functions.set(id, fnDef);
     trackedFnNodes.set(fnNode, fnDef);
+
+    const span = spanFromNode(file, fnNode);
+    if (span) {
+      symbolLocations.set(id, span);
+    }
+
+    const ctor = extractThisMethodsFromFunction(id, fnNode);
+    if (ctor) {
+      constructors.set(id, ctor);
+    }
+
     return fnDef;
   }
 
@@ -205,7 +316,7 @@ export function extractFile(ast: t.File, file: string): ExtractedFile {
     line: number,
     notes = '',
   ): void {
-    const flatNames: string[] = [];
+    const flatRefs: CallableRef[] = [];
     for (const arg of handlerArgs) {
       if (t.isSpreadElement(arg)) {
         unsupported.push({ file, line, reason: 'Spread argument in route registration' });
@@ -213,16 +324,20 @@ export function extractFile(ast: t.File, file: string): ExtractedFile {
       }
       const res = describeCallable(arg, file, line, unsupported);
       if (!res.ok) return;
-      flatNames.push(...res.items);
+      flatRefs.push(...res.items);
     }
 
-    if (flatNames.length === 0) {
-      unsupported.push({ file, line, reason: `Route ${method.toUpperCase()} ${routePath} has no handler` });
+    if (flatRefs.length === 0) {
+      unsupported.push({
+        file,
+        line,
+        reason: `Route ${method.toUpperCase()} ${routePath} has no handler`,
+      });
       return;
     }
 
-    const handler = flatNames[flatNames.length - 1];
-    const middleware = flatNames.slice(0, -1);
+    const handler = flatRefs[flatRefs.length - 1];
+    const middleware = flatRefs.slice(0, -1);
 
     activeScope().routes.push({
       ownerName,
@@ -281,6 +396,12 @@ export function extractFile(ast: t.File, file: string): ExtractedFile {
             source,
           });
         }
+      }
+    },
+
+    ClassDeclaration(path) {
+      if (path.node.id) {
+        constructors.set(path.node.id.name, extractClassConstructor(path.node.id.name, path.node));
       }
     },
 
@@ -346,6 +467,7 @@ export function extractFile(ast: t.File, file: string): ExtractedFile {
         routerVars.add(id.name);
         return;
       }
+
       if (
         init &&
         t.isCallExpression(init) &&
@@ -354,6 +476,70 @@ export function extractFile(ast: t.File, file: string): ExtractedFile {
         t.isStringLiteral(init.arguments[0])
       ) {
         recordRequireBindings(id, init.arguments[0].value, imports);
+        return;
+      }
+
+      if (t.isIdentifier(id) && init) {
+        if (t.isNewExpression(init)) {
+          const ctorName = getDottedName(init.callee);
+          if (ctorName) {
+            instances.set(id.name, ctorName);
+          }
+          return;
+        }
+
+        if (t.isClassExpression(init)) {
+          constructors.set(id.name, extractClassConstructor(id.name, init));
+          return;
+        }
+
+        if (t.isObjectExpression(init)) {
+          const props = new Map<string, SourceSpan | string>();
+          for (const prop of init.properties) {
+            if (t.isObjectProperty(prop) && t.isIdentifier(prop.key)) {
+              if (
+                (t.isArrowFunctionExpression(prop.value) || t.isFunctionExpression(prop.value)) &&
+                prop.value.loc
+              ) {
+                props.set(prop.key.name, {
+                  file,
+                  startLine: prop.value.loc.start.line,
+                  endLine: prop.value.loc.end.line,
+                });
+              } else if (t.isIdentifier(prop.value)) {
+                props.set(prop.key.name, prop.value.name);
+              }
+            } else if (t.isObjectMethod(prop) && t.isIdentifier(prop.key) && prop.loc) {
+              props.set(prop.key.name, {
+                file,
+                startLine: prop.loc.start.line,
+                endLine: prop.loc.end.line,
+              });
+            }
+          }
+          if (props.size > 0) {
+            objectProps.set(id.name, props);
+          }
+          return;
+        }
+
+        const dotted = getDottedName(init);
+        if (dotted) {
+          aliases.set(id.name, dotted);
+        }
+      } else if (t.isObjectPattern(id) && init) {
+        const baseName = getDottedName(init);
+        if (baseName) {
+          for (const prop of id.properties) {
+            if (
+              t.isObjectProperty(prop) &&
+              t.isIdentifier(prop.key) &&
+              t.isIdentifier(prop.value)
+            ) {
+              aliases.set(prop.value.name, `${baseName}.${prop.key.name}`);
+            }
+          }
+        }
       }
     },
 
@@ -364,6 +550,10 @@ export function extractFile(ast: t.File, file: string): ExtractedFile {
       } else if (t.isFunctionDeclaration(decl)) {
         const fnDef = registerFunction(decl, decl.id?.name ?? '#default');
         defaultExport = fnDef.id;
+      } else if (t.isClassDeclaration(decl)) {
+        const name = decl.id?.name ?? '#default';
+        constructors.set(name, extractClassConstructor(name, decl));
+        defaultExport = name;
       }
     },
 
@@ -376,13 +566,17 @@ export function extractFile(ast: t.File, file: string): ExtractedFile {
               namedExports.set(decl.id.name, decl.id.name);
             } else if (
               t.isArrowFunctionExpression(decl.init) ||
-              t.isFunctionExpression(decl.init)
+              t.isFunctionExpression(decl.init) ||
+              t.isClassExpression(decl.init)
             ) {
               namedExports.set(decl.id.name, decl.id.name);
             }
           }
         }
       } else if (t.isFunctionDeclaration(path.node.declaration) && path.node.declaration.id) {
+        const name = path.node.declaration.id.name;
+        namedExports.set(name, name);
+      } else if (t.isClassDeclaration(path.node.declaration) && path.node.declaration.id) {
         const name = path.node.declaration.id.name;
         namedExports.set(name, name);
       }
@@ -418,7 +612,6 @@ export function extractFile(ast: t.File, file: string): ExtractedFile {
       const scope = activeScope();
 
       if (t.isMemberExpression(node.callee)) {
-        // Flag dynamic method calls on known routers, e.g. router[method](...)
         if (
           node.callee.computed &&
           t.isIdentifier(node.callee.object) &&
@@ -431,7 +624,6 @@ export function extractFile(ast: t.File, file: string): ExtractedFile {
         if (t.isIdentifier(node.callee.property)) {
           const propName = node.callee.property.name;
 
-          // Detect finale-rest / epilogue auto-generated routes
           if (
             (propName === 'resource' || propName === 'auto') &&
             t.isIdentifier(node.callee.object) &&
@@ -445,7 +637,6 @@ export function extractFile(ast: t.File, file: string): ExtractedFile {
             return;
           }
 
-          // Handle chained .route('/x').get(...).post(...) from the outermost call only
           if (HTTP_METHODS.has(propName) && !t.isIdentifier(node.callee.object)) {
             if (
               t.isMemberExpression(path.parent) &&
@@ -534,13 +725,16 @@ export function extractFile(ast: t.File, file: string): ExtractedFile {
                   return;
                 }
                 if (t.isIdentifier(arg)) {
-                  useArgs.push({ kind: 'identifier', name: arg.name });
+                  useArgs.push({
+                    kind: 'identifier',
+                    ref: { name: arg.name, originFile: file },
+                  });
                   continue;
                 }
                 const res = describeCallable(arg, file, line, unsupported);
                 if (!res.ok) return;
-                for (const name of res.items) {
-                  useArgs.push({ kind: 'middleware', name });
+                for (const ref of res.items) {
+                  useArgs.push({ kind: 'middleware', ref });
                 }
               }
 
@@ -555,13 +749,11 @@ export function extractFile(ast: t.File, file: string): ExtractedFile {
               return;
             }
 
-            // Other methods on app/router (e.g. app.listen, app.set) are not app-passing calls
             return;
           }
         }
       }
 
-      // Detect calls passing a known app/router owner into a function: someFn(app, ...)
       for (let i = 0; i < node.arguments.length; i++) {
         const arg = node.arguments[i];
         if (t.isIdentifier(arg) && scope.owners.has(arg.name)) {
@@ -593,6 +785,11 @@ export function extractFile(ast: t.File, file: string): ExtractedFile {
     defaultExport,
     namedExports,
     imports,
+    symbolLocations,
+    aliases,
+    instances,
+    constructors,
+    objectProps,
     routes,
     uses,
     appCalls,

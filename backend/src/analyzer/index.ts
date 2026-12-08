@@ -50,4 +50,10 @@ export function listRoutes(dir: string): AnalyzeResult {
   };
 }
 
-export type { AnalyzeResult, AnalyzeStats, RouteInfo, UnsupportedItem } from './types.js';
+export type {
+  AnalyzeResult,
+  AnalyzeStats,
+  CallableLocation,
+  RouteInfo,
+  UnsupportedItem,
+} from './types.js';

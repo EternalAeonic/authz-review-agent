@@ -1,5 +1,8 @@
 import path from 'node:path';
 import type {
+  CallableLocation,
+  CallableRef,
+  ConstructorDef,
   ExtractedFile,
   FunctionDef,
   RawAppCall,
@@ -20,6 +23,16 @@ const RESOLVE_EXTENSIONS = [
   '/index.mjs',
   '/index.cjs',
 ];
+
+const BUILTIN_HTTP_MODULES = new Set(['http', 'node:http', 'https', 'node:https']);
+
+function getPackageName(source: string): string {
+  if (source.startsWith('@')) {
+    const [scope, pkg] = source.split('/');
+    return pkg ? `${scope}/${pkg}` : source;
+  }
+  return source.split('/')[0];
+}
 
 function joinUrlPaths(prefix: string, suffix: string): string {
   const combined = `${prefix}/${suffix}`.replace(/\/+/g, '/');
@@ -57,6 +70,39 @@ interface RouterRef {
 interface FunctionRef {
   file: string;
   fnDef: FunctionDef;
+}
+
+interface ConstructorRef {
+  file: string;
+  ctor: ConstructorDef;
+}
+
+function isBuiltinHttpServerCall(
+  fromFile: string,
+  calleeName: string,
+  fileMap: Map<string, ExtractedFile>,
+): boolean {
+  const current = fileMap.get(fromFile);
+  if (!current) return false;
+
+  const parts = calleeName.split('.');
+  if (parts.length === 2 && parts[1] === 'createServer') {
+    const binding = current.imports.get(parts[0]);
+    return Boolean(
+      binding &&
+        binding.importedName === 'default' &&
+        BUILTIN_HTTP_MODULES.has(binding.source),
+    );
+  }
+  if (parts.length === 1) {
+    const binding = current.imports.get(parts[0]);
+    return Boolean(
+      binding &&
+        binding.importedName === 'createServer' &&
+        BUILTIN_HTTP_MODULES.has(binding.source),
+    );
+  }
+  return false;
 }
 
 function resolveRouterTarget(
@@ -136,6 +182,264 @@ function resolveFunctionTarget(
   return null;
 }
 
+function resolveConstructor(
+  fromFile: string,
+  ctorName: string,
+  fileMap: Map<string, ExtractedFile>,
+): ConstructorRef | null {
+  const current = fileMap.get(fromFile);
+  if (!current) return null;
+
+  const localCtor = current.constructors.get(ctorName);
+  if (localCtor) {
+    return { file: fromFile, ctor: localCtor };
+  }
+
+  const parts = ctorName.split('.');
+  const binding = current.imports.get(parts[0]);
+  if (!binding) return null;
+
+  const targetFile = resolveImportFile(fromFile, binding.source, fileMap);
+  if (!targetFile) return null;
+
+  const target = fileMap.get(targetFile);
+  if (!target) return null;
+
+  let exportedName: string | null = null;
+  if (parts.length === 1) {
+    exportedName =
+      binding.importedName === 'default'
+        ? target.defaultExport
+        : target.namedExports.get(binding.importedName) ?? null;
+  } else if (parts.length === 2 && binding.importedName === 'default') {
+    exportedName = target.namedExports.get(parts[1]) ?? null;
+  }
+
+  if (exportedName) {
+    const targetCtor = target.constructors.get(exportedName);
+    if (targetCtor) {
+      return { file: targetFile, ctor: targetCtor };
+    }
+  }
+
+  return null;
+}
+
+function resolveSymbolInFile(
+  file: string,
+  rawName: string,
+  displayName: string,
+  fileMap: Map<string, ExtractedFile>,
+  visited: Set<string>,
+): CallableLocation {
+  const visitKey = `${file}#${rawName}`;
+  if (visited.has(visitKey)) {
+    return {
+      status: 'unresolved',
+      name: displayName,
+      reason: `Circular alias/reference for ${displayName}`,
+    };
+  }
+  const nextVisited = new Set(visited);
+  nextVisited.add(visitKey);
+
+  const current = fileMap.get(file);
+  if (!current) {
+    return {
+      status: 'unresolved',
+      name: displayName,
+      reason: `File ${file} not found`,
+    };
+  }
+
+  const aliased = current.aliases.get(rawName);
+  if (aliased) {
+    return resolveSymbolInFile(file, aliased, displayName, fileMap, nextVisited);
+  }
+
+  const parts = rawName.split('.');
+
+  if (parts.length === 1) {
+    const localSpan = current.symbolLocations.get(rawName);
+    if (localSpan) {
+      return {
+        status: 'resolved',
+        name: displayName,
+        file: localSpan.file,
+        startLine: localSpan.startLine,
+        endLine: localSpan.endLine,
+      };
+    }
+
+    const binding = current.imports.get(rawName);
+    if (binding) {
+      if (!binding.source.startsWith('.')) {
+        return {
+          status: 'external',
+          name: displayName,
+          package: getPackageName(binding.source),
+        };
+      }
+      const targetFile = resolveImportFile(file, binding.source, fileMap);
+      if (!targetFile) {
+        return {
+          status: 'unresolved',
+          name: displayName,
+          reason: `Could not resolve import '${binding.source}' from ${file}`,
+        };
+      }
+      const target = fileMap.get(targetFile);
+      if (!target) {
+        return {
+          status: 'unresolved',
+          name: displayName,
+          reason: `Target file ${targetFile} not parsed`,
+        };
+      }
+      const exportedName =
+        binding.importedName === 'default'
+          ? target.defaultExport
+          : target.namedExports.get(binding.importedName) ?? null;
+
+      if (!exportedName) {
+        return {
+          status: 'unresolved',
+          name: displayName,
+          reason: `Export '${binding.importedName}' not found in ${targetFile}`,
+        };
+      }
+      return resolveSymbolInFile(targetFile, exportedName, displayName, fileMap, nextVisited);
+    }
+
+    return {
+      status: 'unresolved',
+      name: displayName,
+      reason: `Symbol '${rawName}' not found in ${file}`,
+    };
+  }
+
+  // Dotted expression: obj.method (e.g. instance.method, objectLiteral.prop, importedMod.fn)
+  const [rootName, propName] = parts;
+
+  if (parts.length === 2) {
+    const ctorName = current.instances.get(rootName);
+    if (ctorName) {
+      const ctorRef = resolveConstructor(file, ctorName, fileMap);
+      if (!ctorRef) {
+        return {
+          status: 'unresolved',
+          name: displayName,
+          reason: `Constructor '${ctorName}' for instance '${rootName}' not found`,
+        };
+      }
+      const methodEntry = ctorRef.ctor.methods.get(propName);
+      if (!methodEntry) {
+        return {
+          status: 'unresolved',
+          name: displayName,
+          reason: `Method '${propName}' not found on '${ctorName}'`,
+        };
+      }
+      if (typeof methodEntry === 'string') {
+        return resolveSymbolInFile(
+          ctorRef.file,
+          methodEntry,
+          displayName,
+          fileMap,
+          nextVisited,
+        );
+      }
+      return {
+        status: 'resolved',
+        name: displayName,
+        file: ctorRef.file,
+        startLine: methodEntry.startLine,
+        endLine: methodEntry.endLine,
+      };
+    }
+
+    const objProps = current.objectProps.get(rootName);
+    if (objProps) {
+      const entry = objProps.get(propName);
+      if (!entry) {
+        return {
+          status: 'unresolved',
+          name: displayName,
+          reason: `Property '${propName}' not found on '${rootName}'`,
+        };
+      }
+      if (typeof entry === 'string') {
+        return resolveSymbolInFile(file, entry, displayName, fileMap, nextVisited);
+      }
+      return {
+        status: 'resolved',
+        name: displayName,
+        file: entry.file,
+        startLine: entry.startLine,
+        endLine: entry.endLine,
+      };
+    }
+  }
+
+  const binding = current.imports.get(rootName);
+  if (binding) {
+    if (!binding.source.startsWith('.')) {
+      return {
+        status: 'external',
+        name: displayName,
+        package: getPackageName(binding.source),
+      };
+    }
+    const targetFile = resolveImportFile(file, binding.source, fileMap);
+    if (!targetFile) {
+      return {
+        status: 'unresolved',
+        name: displayName,
+        reason: `Could not resolve import '${binding.source}' from ${file}`,
+      };
+    }
+    const target = fileMap.get(targetFile);
+    if (!target) {
+      return {
+        status: 'unresolved',
+        name: displayName,
+        reason: `Target file ${targetFile} not parsed`,
+      };
+    }
+    if (parts.length === 2 && binding.importedName === 'default') {
+      const exportedName =
+        propName === 'default'
+          ? target.defaultExport
+          : target.namedExports.get(propName) ?? null;
+      if (exportedName) {
+        return resolveSymbolInFile(targetFile, exportedName, displayName, fileMap, nextVisited);
+      }
+    }
+  }
+
+  return {
+    status: 'unresolved',
+    name: displayName,
+    reason: `Could not resolve '${rawName}' in ${file}`,
+  };
+}
+
+function resolveCallable(
+  ref: CallableRef,
+  fileMap: Map<string, ExtractedFile>,
+): CallableLocation {
+  if (ref.inlineLoc) {
+    return {
+      status: 'resolved',
+      name: ref.name,
+      file: ref.inlineLoc.file,
+      startLine: ref.inlineLoc.startLine,
+      endLine: ref.inlineLoc.endLine,
+    };
+  }
+  return resolveSymbolInFile(ref.originFile, ref.name, ref.name, fileMap, new Set());
+}
+
 function routerKey(file: string, ownerName: string): string {
   return `${file}#${ownerName}`;
 }
@@ -150,7 +454,7 @@ export function resolveMountedRoutes(fileMap: Map<string, ExtractedFile>): {
     for (const use of uses) {
       for (const arg of use.args) {
         if (arg.kind !== 'identifier') continue;
-        const target = resolveRouterTarget(file, arg.name, fileMap);
+        const target = resolveRouterTarget(file, arg.ref.name, fileMap);
         if (target) {
           mountedTargets.add(routerKey(target.file, target.ownerName));
         }
@@ -180,7 +484,7 @@ export function resolveMountedRoutes(fileMap: Map<string, ExtractedFile>): {
   function walkBody(
     body: WalkableBody,
     prefix: string,
-    inheritedMiddleware: string[],
+    inheritedMiddleware: CallableRef[],
     visited: Set<string>,
   ): void {
     if (visited.has(body.visitKey)) return;
@@ -211,9 +515,9 @@ export function resolveMountedRoutes(fileMap: Map<string, ExtractedFile>): {
     }
     entries.sort((a, b) => a.order - b.order);
 
-    const activeUses: Array<{ prefix: string | null; middleware: string[] }> = [];
+    const activeUses: Array<{ prefix: string | null; middleware: CallableRef[] }> = [];
 
-    function middlewareAt(routePath: string | null): string[] {
+    function middlewareAt(routePath: string | null): CallableRef[] {
       const result = [...inheritedMiddleware];
       for (const active of activeUses) {
         if (
@@ -229,18 +533,18 @@ export function resolveMountedRoutes(fileMap: Map<string, ExtractedFile>): {
     for (const entry of entries) {
       if (entry.kind === 'use') {
         const use = entry.data;
-        const mountMiddleware: string[] = [];
+        const mountMiddleware: CallableRef[] = [];
         const mountedChildren: RouterRef[] = [];
 
         for (const arg of use.args) {
           if (arg.kind === 'identifier') {
-            const target = resolveRouterTarget(body.file, arg.name, fileMap);
+            const target = resolveRouterTarget(body.file, arg.ref.name, fileMap);
             if (target) {
               mountedChildren.push(target);
               continue;
             }
           }
-          mountMiddleware.push(arg.name);
+          mountMiddleware.push(arg.ref);
         }
 
         if (mountedChildren.length > 0) {
@@ -268,24 +572,29 @@ export function resolveMountedRoutes(fileMap: Map<string, ExtractedFile>): {
         }
       } else if (entry.kind === 'route') {
         const route = entry.data;
+        const allMiddlewareRefs = [...middlewareAt(route.path), ...route.middleware];
         routes.push({
           method: route.method,
           path: joinUrlPaths(prefix, route.path),
           file: route.file,
           line: route.line,
-          middleware: [...middlewareAt(route.path), ...route.middleware],
-          handler: route.handler,
+          middleware: allMiddlewareRefs.map((m) => m.name),
+          handler: route.handler.name,
+          middlewareLocations: allMiddlewareRefs.map((m) => resolveCallable(m, fileMap)),
+          handlerLocation: resolveCallable(route.handler, fileMap),
           notes: route.notes,
         });
       } else {
         const appCall = entry.data;
         const fnRef = resolveFunctionTarget(body.file, appCall.calleeName, fileMap);
         if (!fnRef || appCall.argIndex >= fnRef.fnDef.params.length) {
-          unsupported.push({
-            file: appCall.file,
-            line: appCall.line,
-            reason: `Unresolvable call passing ${appCall.ownerName} to ${appCall.calleeName}()`,
-          });
+          if (!isBuiltinHttpServerCall(body.file, appCall.calleeName, fileMap)) {
+            unsupported.push({
+              file: appCall.file,
+              line: appCall.line,
+              reason: `Unresolvable call passing ${appCall.ownerName} to ${appCall.calleeName}()`,
+            });
+          }
           continue;
         }
 

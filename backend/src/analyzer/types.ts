@@ -1,3 +1,34 @@
+export type CallableLocation =
+  | {
+      status: 'resolved';
+      name: string;
+      file: string;
+      startLine: number;
+      endLine: number;
+    }
+  | {
+      status: 'external';
+      name: string;
+      package: string;
+    }
+  | {
+      status: 'unresolved';
+      name: string;
+      reason: string;
+    };
+
+export interface SourceSpan {
+  file: string;
+  startLine: number;
+  endLine: number;
+}
+
+export interface CallableRef {
+  name: string;
+  originFile: string;
+  inlineLoc?: SourceSpan;
+}
+
 export interface RouteInfo {
   method: string;
   path: string;
@@ -5,6 +36,8 @@ export interface RouteInfo {
   line: number;
   middleware: string[];
   handler: string;
+  middlewareLocations: CallableLocation[];
+  handlerLocation: CallableLocation;
   notes: string;
 }
 
@@ -32,8 +65,8 @@ export interface RawRoute {
   path: string;
   file: string;
   line: number;
-  middleware: string[];
-  handler: string;
+  middleware: CallableRef[];
+  handler: CallableRef;
   notes: string;
   order: number;
 }
@@ -64,9 +97,14 @@ export interface FunctionDef {
   appCalls: RawAppCall[];
 }
 
+export interface ConstructorDef {
+  name: string;
+  methods: Map<string, { startLine: number; endLine: number } | string>;
+}
+
 export type UseArg =
-  | { kind: 'identifier'; name: string }
-  | { kind: 'middleware'; name: string };
+  | { kind: 'identifier'; ref: CallableRef }
+  | { kind: 'middleware'; ref: CallableRef };
 
 export interface ImportBinding {
   localName: string;
@@ -80,6 +118,11 @@ export interface ExtractedFile {
   defaultExport: string | null;
   namedExports: Map<string, string>;
   imports: Map<string, ImportBinding>;
+  symbolLocations: Map<string, SourceSpan>;
+  aliases: Map<string, string>;
+  instances: Map<string, string>;
+  constructors: Map<string, ConstructorDef>;
+  objectProps: Map<string, Map<string, SourceSpan | string>>;
   routes: RawRoute[];
   uses: RawUse[];
   appCalls: RawAppCall[];

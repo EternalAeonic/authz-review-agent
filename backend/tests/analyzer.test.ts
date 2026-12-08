@@ -9,6 +9,7 @@ import expectedDemoRoutes from './expected-demo-app-routes.json' with { type: 'j
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DEMO_APP_DIR = path.resolve(__dirname, '../../eval/fixtures/demo-app');
 const APP_IN_FN_DIR = path.resolve(__dirname, 'fixtures/app-in-fn');
+const CALLABLE_RES_DIR = path.resolve(__dirname, 'fixtures/callable-resolution');
 
 const tempDirs: string[] = [];
 
@@ -78,7 +79,7 @@ describe('analyzer', () => {
 
     const result = listRoutes(dir);
     expect(result.unsupported).toEqual([]);
-    expect(result.routes).toEqual([
+    expect(result.routes).toMatchObject([
       {
         method: 'GET',
         path: '/api/v1/status',
@@ -109,7 +110,7 @@ describe('analyzer', () => {
     const result = listRoutes(dir);
     expect(result.stats).toEqual({ parsedFiles: 1, unparsedFiles: 0, totalFiles: 1 });
     expect(result.unsupported).toEqual([]);
-    expect(result.routes).toEqual([
+    expect(result.routes).toMatchObject([
       {
         method: 'GET',
         path: '/items',
@@ -185,7 +186,7 @@ describe('analyzer', () => {
       totalFiles: 4,
     });
 
-    expect(result.routes).toEqual([
+    expect(result.routes).toMatchObject([
       {
         method: 'GET',
         path: '/ping',
@@ -259,7 +260,7 @@ describe('analyzer', () => {
     });
 
     const result = listRoutes(dir);
-    expect(result.routes).toEqual([
+    expect(result.routes).toMatchObject([
       {
         method: 'GET',
         path: '/default-route',
@@ -284,6 +285,70 @@ describe('analyzer', () => {
         file: 'app.ts',
         line: 11,
       }),
+    ]);
+  });
+
+  it('resolves callable locations (classes, constructors, aliases, inline, external, unresolved) and ignores builtin createServer', () => {
+    const result = listRoutes(CALLABLE_RES_DIR);
+
+    expect(result.unsupported).toEqual([]);
+    expect(result.stats).toEqual({
+      parsedFiles: 4,
+      unparsedFiles: 0,
+      totalFiles: 4,
+    });
+
+    const byPath = new Map(result.routes.map((r) => [r.path, r]));
+
+    expect(byPath.get('/users')?.middlewareLocations).toEqual([
+      { status: 'external', name: 'helmet', package: 'helmet' },
+      {
+        status: 'resolved',
+        name: 'isLoggedIn',
+        file: 'sessionHandler.js',
+        startLine: 2,
+        endLine: 5,
+      },
+    ]);
+    expect(byPath.get('/users')?.handlerLocation).toEqual({
+      status: 'resolved',
+      name: 'userCtrl.list',
+      file: 'controllers/users.js',
+      startLine: 2,
+      endLine: 4,
+    });
+
+    expect(byPath.get('/invoices')?.handlerLocation).toEqual({
+      status: 'resolved',
+      name: 'invoiceCtrl.list',
+      file: 'controllers/invoices.js',
+      startLine: 2,
+      endLine: 4,
+    });
+
+    expect(byPath.get('/profile')?.handlerLocation).toEqual({
+      status: 'resolved',
+      name: 'sessionHandler.profile',
+      file: 'sessionHandler.js',
+      startLine: 7,
+      endLine: 9,
+    });
+
+    expect(byPath.get('/inline')?.handlerLocation).toEqual({
+      status: 'resolved',
+      name: '<inline>',
+      file: 'server.js',
+      startLine: 20,
+      endLine: 22,
+    });
+
+    expect(byPath.get('/missing')?.middlewareLocations).toEqual([
+      { status: 'external', name: 'helmet', package: 'helmet' },
+      {
+        status: 'unresolved',
+        name: 'missingMiddleware',
+        reason: "Symbol 'missingMiddleware' not found in server.js",
+      },
     ]);
   });
 });
