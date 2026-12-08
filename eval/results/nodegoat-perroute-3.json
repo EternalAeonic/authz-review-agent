@@ -1,0 +1,172 @@
+{
+  "verdicts": [
+    {
+      "verdict": "satisfied",
+      "route": "GET /profile",
+      "reason": "The route uses the isLoggedIn middleware to ensure authentication and extracts the userId exclusively from the session (req.session.userId) to fetch the profile, correctly satisfying the owner_only policy without taking untrusted user input from query parameters or route parameters."
+    },
+    {
+      "verdict": "satisfied",
+      "route": "POST /profile",
+      "reason": "The route is protected by the isLoggedIn middleware and retrieves the userId exclusively from the session (req.session.userId) to perform the profile update, ensuring users can only update their own profile."
+    },
+    {
+      "verdict": "satisfied",
+      "route": "GET /contributions",
+      "reason": "The route correctly uses the session's userId to fetch contributions exclusively for the logged-in user, satisfying the owner-only policy."
+    },
+    {
+      "verdict": "satisfied",
+      "route": "POST /contributions",
+      "reason": "The route uses the isLoggedIn middleware to ensure authentication and extracts userId exclusively from the session (req.session.userId) to update contributions, correctly enforcing the owner-only policy."
+    },
+    {
+      "verdict": "violation",
+      "route": "GET /benefits",
+      "reason": "The route is only protected by isLoggedIn middleware but lacks an administrator check, violating the admin_only policy.",
+      "cwe": "CWE-862",
+      "severity": "high",
+      "confidence": "high",
+      "explanation": "The confirmed authorization rule requires access to benefits management to be restricted to administrators only ('admin_only'). Although the route uses the isLoggedIn middleware, it does not verify whether the logged-in user has administrator privileges, allowing any authenticated user to access the benefits management functionality.",
+      "evidence": {
+        "file": "app/routes/benefits.js",
+        "startLine": 13,
+        "endLine": 27,
+        "snippet": "    this.displayBenefits = (req, res, next) => {\n\n        benefitsDAO.getAllNonAdminUsers((error, users) => {\n\n            if (error) return next(error);\n\n            return res.render(\"benefits\", {\n                users,\n                user: {\n                    isAdmin: true\n                },\n                environmentalScripts\n            });\n        });\n    };"
+      },
+      "verificationStatus": "verified"
+    },
+    {
+      "verdict": "violation",
+      "route": "POST /benefits",
+      "reason": "The route is protected only by isLoggedIn middleware, but the policy requires admin_only access for benefits management.",
+      "cwe": "CWE-862",
+      "severity": "high",
+      "confidence": "high",
+      "explanation": "The confirmed authorization rule states that access to benefits management must be restricted to administrators only ('admin_only'). However, the route POST /benefits only uses the 'isLoggedIn' middleware (which only checks if req.session.userId is present, allowing any authenticated regular user) and lacks any check to verify if the user has administrator privileges.",
+      "evidence": {
+        "file": "app/routes/session.js",
+        "startLine": 36,
+        "endLine": 42,
+        "snippet": "    this.isLoggedInMiddleware = (req, res, next) => {\n        if (req.session.userId) {\n            return next();\n        }\n        console.log(\"redirecting to login\");\n        return res.redirect(\"/login\");\n    };"
+      },
+      "verificationStatus": "verified"
+    },
+    {
+      "verdict": "violation",
+      "route": "GET /allocations/:userId",
+      "reason": "The route is protected only by authentication (isLoggedIn) but fails to enforce that the logged-in user matches the requested userId or possesses administrative privileges.",
+      "cwe": "CWE-639",
+      "severity": "high",
+      "confidence": "high",
+      "explanation": "The route handler gets the `userId` directly from the request parameters (`req.params.userId`) and queries the database using `allocationsDAO.getByUserIdAndThreshold` without verifying whether `req.session.userId` matches the requested `userId` or whether the user has admin privileges. While the `isLoggedIn` middleware ensures the user is authenticated, it does not prevent an authenticated user from accessing arbitrary user allocations by modifying the `userId` parameter.",
+      "evidence": {
+        "file": "app/routes/allocations.js",
+        "startLine": 16,
+        "endLine": 23,
+        "snippet": "        const {\n            userId\n        } = req.params;\n        const {\n            threshold\n        } = req.query;\n\n        allocationsDAO.getByUserIdAndThreshold(userId, threshold, (err, allocations) => {"
+      },
+      "verificationStatus": "verified"
+    }
+  ],
+  "findings": [
+    {
+      "verdict": "violation",
+      "route": "GET /benefits",
+      "reason": "The route is only protected by isLoggedIn middleware but lacks an administrator check, violating the admin_only policy.",
+      "cwe": "CWE-862",
+      "severity": "high",
+      "confidence": "high",
+      "explanation": "The confirmed authorization rule requires access to benefits management to be restricted to administrators only ('admin_only'). Although the route uses the isLoggedIn middleware, it does not verify whether the logged-in user has administrator privileges, allowing any authenticated user to access the benefits management functionality.",
+      "evidence": {
+        "file": "app/routes/benefits.js",
+        "startLine": 13,
+        "endLine": 27,
+        "snippet": "    this.displayBenefits = (req, res, next) => {\n\n        benefitsDAO.getAllNonAdminUsers((error, users) => {\n\n            if (error) return next(error);\n\n            return res.render(\"benefits\", {\n                users,\n                user: {\n                    isAdmin: true\n                },\n                environmentalScripts\n            });\n        });\n    };"
+      },
+      "verificationStatus": "verified"
+    },
+    {
+      "verdict": "violation",
+      "route": "POST /benefits",
+      "reason": "The route is protected only by isLoggedIn middleware, but the policy requires admin_only access for benefits management.",
+      "cwe": "CWE-862",
+      "severity": "high",
+      "confidence": "high",
+      "explanation": "The confirmed authorization rule states that access to benefits management must be restricted to administrators only ('admin_only'). However, the route POST /benefits only uses the 'isLoggedIn' middleware (which only checks if req.session.userId is present, allowing any authenticated regular user) and lacks any check to verify if the user has administrator privileges.",
+      "evidence": {
+        "file": "app/routes/session.js",
+        "startLine": 36,
+        "endLine": 42,
+        "snippet": "    this.isLoggedInMiddleware = (req, res, next) => {\n        if (req.session.userId) {\n            return next();\n        }\n        console.log(\"redirecting to login\");\n        return res.redirect(\"/login\");\n    };"
+      },
+      "verificationStatus": "verified"
+    },
+    {
+      "verdict": "violation",
+      "route": "GET /allocations/:userId",
+      "reason": "The route is protected only by authentication (isLoggedIn) but fails to enforce that the logged-in user matches the requested userId or possesses administrative privileges.",
+      "cwe": "CWE-639",
+      "severity": "high",
+      "confidence": "high",
+      "explanation": "The route handler gets the `userId` directly from the request parameters (`req.params.userId`) and queries the database using `allocationsDAO.getByUserIdAndThreshold` without verifying whether `req.session.userId` matches the requested `userId` or whether the user has admin privileges. While the `isLoggedIn` middleware ensures the user is authenticated, it does not prevent an authenticated user from accessing arbitrary user allocations by modifying the `userId` parameter.",
+      "evidence": {
+        "file": "app/routes/allocations.js",
+        "startLine": 16,
+        "endLine": 23,
+        "snippet": "        const {\n            userId\n        } = req.params;\n        const {\n            threshold\n        } = req.query;\n\n        allocationsDAO.getByUserIdAndThreshold(userId, threshold, (err, allocations) => {"
+      },
+      "verificationStatus": "verified"
+    }
+  ],
+  "notChecked": [
+    {
+      "route": "GET /",
+      "reason": "No confirmed rule for route"
+    },
+    {
+      "route": "GET /login",
+      "reason": "No confirmed rule for route"
+    },
+    {
+      "route": "POST /login",
+      "reason": "No confirmed rule for route"
+    },
+    {
+      "route": "GET /signup",
+      "reason": "No confirmed rule for route"
+    },
+    {
+      "route": "POST /signup",
+      "reason": "No confirmed rule for route"
+    },
+    {
+      "route": "GET /logout",
+      "reason": "No confirmed rule for route"
+    },
+    {
+      "route": "GET /dashboard",
+      "reason": "No confirmed rule for route"
+    },
+    {
+      "route": "GET /memos",
+      "reason": "No confirmed rule for route"
+    },
+    {
+      "route": "POST /memos",
+      "reason": "No confirmed rule for route"
+    },
+    {
+      "route": "GET /learn",
+      "reason": "No confirmed rule for route"
+    },
+    {
+      "route": "GET /research",
+      "reason": "No confirmed rule for route"
+    },
+    {
+      "route": "GET /tutorial",
+      "reason": "No confirmed rule for route"
+    }
+  ]
+}
