@@ -16,8 +16,10 @@ export const FindingEvidenceSchema = z
     message: 'endLine must be >= startLine',
   });
 
-export const RawFindingSchema = z.object({
+export const ViolationVerdictSchema = z.object({
+  verdict: z.literal('violation'),
   route: z.string().min(1),
+  reason: z.string().min(1),
   cwe: CweSchema,
   severity: SeveritySchema,
   confidence: ConfidenceSchema,
@@ -25,9 +27,16 @@ export const RawFindingSchema = z.object({
   evidence: FindingEvidenceSchema,
 });
 
-export const AnalysisLlmOutputSchema = z.object({
-  findings: z.array(RawFindingSchema),
+export const NonViolationVerdictSchema = z.object({
+  verdict: z.enum(['satisfied', 'uncertain']),
+  route: z.string().min(1),
+  reason: z.string().min(1),
 });
+
+export const RouteVerdictLlmSchema = z.discriminatedUnion('verdict', [
+  ViolationVerdictSchema,
+  NonViolationVerdictSchema,
+]);
 
 export const ConfirmedRulesInputSchema = z.union([
   z.object({ rules: z.array(OwnershipRuleSchema) }),
@@ -38,12 +47,16 @@ export type CweId = z.infer<typeof CweSchema>;
 export type Severity = z.infer<typeof SeveritySchema>;
 export type Confidence = z.infer<typeof ConfidenceSchema>;
 export type FindingEvidence = z.infer<typeof FindingEvidenceSchema>;
-export type RawFinding = z.infer<typeof RawFindingSchema>;
+export type ViolationVerdict = z.infer<typeof ViolationVerdictSchema>;
+export type NonViolationVerdict = z.infer<typeof NonViolationVerdictSchema>;
+export type RouteVerdictLlm = z.infer<typeof RouteVerdictLlmSchema>;
 
-export interface VerifiedFinding extends RawFinding {
+export interface VerifiedFinding extends ViolationVerdict {
   verificationStatus: 'verified' | 'unverified';
   verificationReason?: string;
 }
+
+export type RouteVerdict = VerifiedFinding | NonViolationVerdict;
 
 export interface NotCheckedRoute {
   route: string;
@@ -51,6 +64,7 @@ export interface NotCheckedRoute {
 }
 
 export interface AnalysisResult {
+  verdicts: RouteVerdict[];
   findings: VerifiedFinding[];
   notChecked: NotCheckedRoute[];
 }
