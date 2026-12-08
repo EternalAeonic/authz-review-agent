@@ -294,4 +294,68 @@ describe('ownership inference', () => {
     expect(capturedPrompt).not.toContain('Fix for A4 Insecure DOR');
     expect(capturedPrompt).toContain('9:   res.json({ id: req.params.id });');
   });
+
+  it('retries on timeout when fake LLM never resolves and fails cleanly after maxRetries', async () => {
+    let attempts = 0;
+    const neverResolvingFetch: typeof fetch = (_input, init) => {
+      attempts++;
+      return new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => {
+          const err = new Error('The operation was aborted');
+          err.name = 'AbortError';
+          reject(err);
+        });
+      });
+    };
+
+    await expect(
+      inferOwnership(SAMPLE_CONTEXT, SAMPLE_CONFIG, {
+        fetchFn: neverResolvingFetch,
+        timeoutMs: 10,
+        maxRetries: 2,
+        baseDelayMs: 1,
+      }),
+    ).rejects.toThrow(/timed out after 10ms/);
+    expect(attempts).toBe(3);
+  });
+
+  it('truncates oversized ownership prompts by dropping largest non-route files first', async () => {
+    const bigMiddlewareContext: ContextResult = {
+      ...SAMPLE_CONTEXT,
+      sources: {
+        ...SAMPLE_CONTEXT.sources,
+        src_1: {
+          ...SAMPLE_CONTEXT.sources.src_1,
+          wrappedSource: 'x'.repeat(3000),
+        },
+      },
+    };
+
+    let droppedFiles: Array<{ sourceId: string; file: string; chars: number }> = [];
+    let sentUserContent = '';
+
+    await inferOwnership(bigMiddlewareContext, SAMPLE_CONFIG, {
+      maxPromptChars: 2000,
+      onTruncated: (dropped) => {
+        droppedFiles = dropped;
+      },
+      fetchFn: async (_url, init) => {
+        const body = JSON.parse(String(init?.body)) as {
+          messages: Array<{ role: string; content: string }>;
+        };
+        sentUserContent = body.messages[1].content;
+        return okResponse({ rules: [] });
+      },
+    });
+
+    expect(droppedFiles).toEqual([
+      {
+        sourceId: 'src_1',
+        file: 'src/middleware/auth.js',
+        chars: 3000,
+      },
+    ]);
+    expect(sentUserContent).not.toContain('x'.repeat(100));
+    expect(sentUserContent).toContain('src_2');
+  });
 });

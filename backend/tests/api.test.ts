@@ -461,4 +461,62 @@ describe('Express API', () => {
     expect(bigRes.status).toBe(400);
     expect(bigRes.body.error).toMatch(/max download size/);
   });
+
+  it('marks run failed with clear error in trace and audit log when LLM never resolves, and logs promptChars', async () => {
+    const targetsDir = makeTempDir('authz-api-timeout-targets-');
+    const repoDir = makeSampleRepo(targetsDir);
+
+    const neverResolvingFetch: typeof fetch = (_url, init) =>
+      new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => {
+          const err = new Error('The operation was aborted');
+          err.name = 'AbortError';
+          reject(err);
+        });
+      });
+
+    const { app, orchestrator } = createApp({
+      llmConfig: FAKE_CONFIG,
+      llmOptions: {
+        fetchFn: neverResolvingFetch,
+        timeoutMs: 10,
+        maxRetries: 2,
+        baseDelayMs: 1,
+      },
+      targetsDir,
+    });
+
+    const startRes = await request(app).post('/api/runs').send({ repoPath: repoDir });
+    expect(startRes.status).toBe(201);
+    const runId = startRes.body.runId as string;
+
+    await orchestrator.waitForRun(runId);
+
+    const eventsRes = await request(app).get(`/api/runs/${runId}/events`);
+    expect(eventsRes.status).toBe(200);
+    expect(eventsRes.body.status).toBe('failed');
+    expect(eventsRes.body.error).toMatch(/timed out after 10ms/);
+
+    const events = eventsRes.body.events as Array<{
+      type: string;
+      message: string;
+      data?: Record<string, unknown>;
+    }>;
+    expect(events.some((e) => e.type === 'error' && e.message.includes('timed out'))).toBe(true);
+    expect(
+      events.some(
+        (e) =>
+          e.type === 'tool_call' &&
+          e.message === 'llmPrompt' &&
+          typeof e.data?.promptChars === 'number' &&
+          e.data.promptChars > 0,
+      ),
+    ).toBe(true);
+
+    const auditRes = await request(app).get('/api/audit');
+    const auditEntries = auditRes.body.entries as Array<{ type: string; message: string }>;
+    expect(auditEntries.some((e) => e.type === 'error' && e.message.includes('timed out'))).toBe(
+      true,
+    );
+  });
 });

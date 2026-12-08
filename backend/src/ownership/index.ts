@@ -1,4 +1,4 @@
-import type { ContextResult } from '../context/index.js';
+import type { ContextResult, SourceBlock } from '../context/index.js';
 import { type LlmConfig } from './env.js';
 import { callChatCompletionsJson, type LlmCallOptions } from './llm.js';
 import {
@@ -6,7 +6,18 @@ import {
   type OwnershipInferenceOutput,
 } from './schemas.js';
 
-export type InferOwnershipOptions = LlmCallOptions;
+export interface DroppedSourceInfo {
+  sourceId: string;
+  file: string;
+  chars: number;
+}
+
+export interface InferOwnershipOptions extends LlmCallOptions {
+  maxPromptChars?: number;
+  onTruncated?: (dropped: DroppedSourceInfo[]) => void;
+}
+
+const DEFAULT_MAX_PROMPT_CHARS = 120_000;
 
 function buildSystemPrompt(delimiter: string): string {
   return [
@@ -31,15 +42,62 @@ function buildSystemPrompt(delimiter: string): string {
   ].join('\n');
 }
 
+function truncateContextForPrompt(
+  context: ContextResult,
+  systemPrompt: string,
+  maxPromptChars: number,
+): { promptContext: ContextResult; dropped: DroppedSourceInfo[] } {
+  const sourcesCopy: Record<string, SourceBlock> = { ...context.sources };
+  const promptContext: ContextResult = {
+    ...context,
+    sources: sourcesCopy,
+  };
+  const dropped: DroppedSourceInfo[] = [];
+
+  const routeFiles = new Set(context.routes.map((r) => r.file));
+
+  while (systemPrompt.length + JSON.stringify(promptContext).length > maxPromptChars) {
+    const remaining = Object.values(sourcesCopy);
+    if (remaining.length === 0) break;
+
+    // Prefer dropping largest non-route files first; fall back to largest remaining block
+    const nonRouteBlocks = remaining.filter((b) => !routeFiles.has(b.file));
+    const candidates = nonRouteBlocks.length > 0 ? nonRouteBlocks : remaining;
+
+    candidates.sort((a, b) => b.wrappedSource.length - a.wrappedSource.length);
+    const victim = candidates[0];
+    delete sourcesCopy[victim.id];
+    dropped.push({
+      sourceId: victim.id,
+      file: victim.file,
+      chars: victim.wrappedSource.length,
+    });
+  }
+
+  return { promptContext, dropped };
+}
+
 export async function inferOwnership(
   context: ContextResult,
   config: LlmConfig,
   options: InferOwnershipOptions = {},
 ): Promise<OwnershipInferenceOutput> {
+  const systemPrompt = buildSystemPrompt(context.delimiter);
+  const maxPromptChars = options.maxPromptChars ?? DEFAULT_MAX_PROMPT_CHARS;
+
+  const { promptContext, dropped } = truncateContextForPrompt(
+    context,
+    systemPrompt,
+    maxPromptChars,
+  );
+  if (dropped.length > 0) {
+    options.onTruncated?.(dropped);
+  }
+
   const parsedJson = await callChatCompletionsJson(
     [
-      { role: 'system', content: buildSystemPrompt(context.delimiter) },
-      { role: 'user', content: JSON.stringify(context) },
+      { role: 'system', content: systemPrompt },
+      { role: 'user', content: JSON.stringify(promptContext) },
     ],
     config,
     options,

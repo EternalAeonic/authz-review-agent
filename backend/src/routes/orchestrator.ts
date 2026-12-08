@@ -99,6 +99,29 @@ export class RunOrchestrator {
     }
   }
 
+  private llmOptionsForRun(runId: string): LlmCallOptions {
+    return {
+      ...this.llmOptions,
+      onPromptSize: ({ promptChars }) => {
+        this.store.appendAudit(runId, 'tool_call', 'llmPrompt', { promptChars });
+      },
+    };
+  }
+
+  private markRunFailed(run: RunRecord, err: unknown): void {
+    if (run.stopped) return;
+    const msg = err instanceof Error ? err.message : String(err);
+    run.status = 'failed';
+    run.error = msg;
+    for (const step of run.plan) {
+      if (step.status === 'in_progress') {
+        step.status = 'failed';
+      }
+    }
+    this.store.appendAudit(run.id, 'error', msg);
+    this.store.saveRun(run);
+  }
+
   private async executeDiscoveryPhase(run: RunRecord): Promise<void> {
     try {
       if (run.stopped) return;
@@ -123,11 +146,14 @@ export class RunOrchestrator {
       this.store.appendAudit(run.id, 'tool_call', 'inferOwnership', {
         routeCount: context.routes.length,
       });
-      const inferred = await inferOwnership(
-        context,
-        this.llmConfig,
-        this.llmOptions,
-      );
+      const inferred = await inferOwnership(context, this.llmConfig, {
+        ...this.llmOptionsForRun(run.id),
+        onTruncated: (dropped) => {
+          this.store.appendAudit(run.id, 'tool_call', 'ownershipPromptTruncated', {
+            droppedFiles: dropped,
+          });
+        },
+      });
       if (run.stopped) return;
       run.proposedRules = inferred.rules;
       this.setPlanStep(run, 'infer_ownership', 'completed');
@@ -136,12 +162,7 @@ export class RunOrchestrator {
       this.setPlanStep(run, 'human_confirm_ownership', 'in_progress');
       this.store.saveRun(run);
     } catch (err) {
-      if (run.stopped) return;
-      const msg = err instanceof Error ? err.message : String(err);
-      run.status = 'failed';
-      run.error = msg;
-      this.store.appendAudit(run.id, 'error', msg);
-      this.store.saveRun(run);
+      this.markRunFailed(run, err);
     }
   }
 
@@ -158,7 +179,7 @@ export class RunOrchestrator {
         run.confirmedRules,
         run.repoPath,
         this.llmConfig,
-        this.llmOptions,
+        this.llmOptionsForRun(run.id),
       );
       if (run.stopped) return;
       run.analysis = analysis;
@@ -176,7 +197,7 @@ export class RunOrchestrator {
         run.repoPath,
         draftsOutDir,
         this.llmConfig,
-        this.llmOptions,
+        this.llmOptionsForRun(run.id),
       );
       if (run.stopped) return;
       run.drafts = drafts;
@@ -195,12 +216,7 @@ export class RunOrchestrator {
       run.status = 'awaiting_review';
       this.store.saveRun(run);
     } catch (err) {
-      if (run.stopped) return;
-      const msg = err instanceof Error ? err.message : String(err);
-      run.status = 'failed';
-      run.error = msg;
-      this.store.appendAudit(run.id, 'error', msg);
-      this.store.saveRun(run);
+      this.markRunFailed(run, err);
     }
   }
 }

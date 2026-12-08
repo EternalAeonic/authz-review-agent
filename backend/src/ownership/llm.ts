@@ -10,10 +10,11 @@ export interface LlmCallOptions {
   timeoutMs?: number;
   maxRetries?: number;
   baseDelayMs?: number;
+  onPromptSize?: (info: { promptChars: number; attempt: number }) => void;
 }
 
-const DEFAULT_TIMEOUT_MS = 60_000;
-const DEFAULT_MAX_RETRIES = 3;
+const DEFAULT_TIMEOUT_MS = 90_000;
+const DEFAULT_MAX_RETRIES = 2;
 const DEFAULT_BASE_DELAY_MS = 500;
 
 function extractJsonText(rawContent: string): string {
@@ -40,6 +41,8 @@ export async function callChatCompletionsJson(
   const maxRetries = options.maxRetries ?? DEFAULT_MAX_RETRIES;
   const baseDelayMs = options.baseDelayMs ?? DEFAULT_BASE_DELAY_MS;
 
+  const promptChars = messages.reduce((sum, m) => sum + m.content.length, 0);
+
   const url = `${config.baseUrl}/chat/completions`;
   const payload = {
     model: config.model,
@@ -51,6 +54,10 @@ export async function callChatCompletionsJson(
   let lastError: Error | null = null;
 
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    if (attempt === 0) {
+      options.onPromptSize?.({ promptChars, attempt });
+    }
+
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
 
@@ -95,8 +102,15 @@ export async function callChatCompletionsJson(
       const rawMessage = err instanceof Error ? err.message : String(err);
       const safeMessage = redactSecret(rawMessage, config.apiKey);
 
-      if (err instanceof Error && err.name === 'AbortError') {
-        throw new Error(`LLM request timed out after ${timeoutMs}ms`);
+      const isAbort = err instanceof Error && err.name === 'AbortError';
+      if (isAbort) {
+        const timeoutErr = new Error(`LLM request timed out after ${timeoutMs}ms`);
+        if (attempt < maxRetries) {
+          lastError = timeoutErr;
+          await sleep(baseDelayMs * Math.pow(2, attempt));
+          continue;
+        }
+        throw timeoutErr;
       }
 
       const isHttpNonRetryable =
