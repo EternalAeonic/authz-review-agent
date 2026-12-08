@@ -1,0 +1,97 @@
+{
+  "findings": [
+    {
+      "route": "GET /benefits",
+      "cwe": "CWE-862",
+      "severity": "high",
+      "confidence": "high",
+      "explanation": "The route GET /benefits requires administrative privileges according to the security policy, but it only checks if the user is logged in (using isLoggedIn middleware) without verifying whether the authenticated user has admin privileges.",
+      "evidence": {
+        "file": "app/routes/benefits.js",
+        "startLine": 13,
+        "endLine": 27,
+        "snippet": "    this.displayBenefits = (req, res, next) => {\n\n        benefitsDAO.getAllNonAdminUsers((error, users) => {\n\n            if (error) return next(error);\n\n            return res.render(\"benefits\", {\n                users,\n                user: {\n                    isAdmin: true\n                },\n                environmentalScripts\n            });\n        });\n    };"
+      },
+      "verificationStatus": "verified"
+    },
+    {
+      "route": "POST /benefits",
+      "cwe": "CWE-862",
+      "severity": "high",
+      "confidence": "high",
+      "explanation": "The route POST /benefits requires administrative privileges according to the security policy, but it only checks if the user is logged in (using isLoggedIn middleware) without verifying whether the authenticated user has admin privileges.",
+      "evidence": {
+        "file": "app/routes/benefits.js",
+        "startLine": 29,
+        "endLine": 54,
+        "snippet": "    this.updateBenefits = (req, res, next) => {\n        const {\n            userId,\n            benefitStartDate\n        } = req.body;\n\n        benefitsDAO.updateBenefits(userId, benefitStartDate, (error) => {\n\n            if (error) return next(error);\n\n            benefitsDAO.getAllNonAdminUsers((error, users) => {\n                if (error) return next(error);\n\n                const data = {\n                    users,\n                    user: {\n                        isAdmin: true\n                    },\n                    updateSuccess: true,\n                    environmentalScripts\n                };\n\n                return res.render(\"benefits\", data);\n            });\n        });\n    };"
+      },
+      "verificationStatus": "verified"
+    },
+    {
+      "route": "GET /allocations/:userId",
+      "cwe": "CWE-639",
+      "severity": "high",
+      "confidence": "high",
+      "explanation": "The route GET /allocations/:userId accepts a userId from request parameters and queries allocations without verifying whether the authenticated user owns the requested userId or possesses administrative privileges.",
+      "evidence": {
+        "file": "app/routes/allocations.js",
+        "startLine": 11,
+        "endLine": 31,
+        "snippet": "    this.displayAllocations = (req, res, next) => {\n          \n                                                                                          \n                                        \n          \n        const {\n            userId\n        } = req.params;\n        const {\n            threshold\n        } = req.query;\n\n        allocationsDAO.getByUserIdAndThreshold(userId, threshold, (err, allocations) => {\n            if (err) return next(err);\n            return res.render(\"allocations\", {\n                userId,\n                allocations,\n                environmentalScripts\n            });\n        });\n    };"
+      },
+      "verificationStatus": "unverified",
+      "verificationReason": "Snippet does not match 'app/routes/allocations.js' lines 11-31"
+    }
+  ],
+  "notChecked": [
+    {
+      "route": "GET /",
+      "reason": "No confirmed rule for route"
+    },
+    {
+      "route": "GET /login",
+      "reason": "No confirmed rule for route"
+    },
+    {
+      "route": "POST /login",
+      "reason": "No confirmed rule for route"
+    },
+    {
+      "route": "GET /signup",
+      "reason": "No confirmed rule for route"
+    },
+    {
+      "route": "POST /signup",
+      "reason": "No confirmed rule for route"
+    },
+    {
+      "route": "GET /logout",
+      "reason": "No confirmed rule for route"
+    },
+    {
+      "route": "GET /dashboard",
+      "reason": "No confirmed rule for route"
+    },
+    {
+      "route": "GET /memos",
+      "reason": "No confirmed rule for route"
+    },
+    {
+      "route": "POST /memos",
+      "reason": "No confirmed rule for route"
+    },
+    {
+      "route": "GET /learn",
+      "reason": "No confirmed rule for route"
+    },
+    {
+      "route": "GET /research",
+      "reason": "No confirmed rule for route"
+    },
+    {
+      "route": "GET /tutorial",
+      "reason": "No confirmed rule for route"
+    }
+  ]
+}
