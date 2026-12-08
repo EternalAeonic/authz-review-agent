@@ -43,6 +43,9 @@ export interface RepoGroundingFacts {
 const AUTH_NAME_PATTERN =
   /auth|admin|role|perm|session|jwt|token|login|protect|guard|acl|owner/i;
 const SEED_FILE_PATTERN = /(^|\/)(data|seed|seeds|fixtures?|mock|users)\.(js|ts|mjs|cjs)$/i;
+const IGNORED_GROUNDING_PATH_PATTERN =
+  /(^|\/)(vendor|assets|public|static|dist|build|test|tests|__tests__)\/|\.min\.(js|ts)$/i;
+const MAX_SEED_FILE_CHARS = 10_000;
 
 function wrapUntrusted(text: string, delimiter: string): string {
   return `<<<BEGIN_${delimiter}>>>\n${text}\n<<<END_${delimiter}>>>`;
@@ -283,7 +286,11 @@ export function gatherRepoGrounding(repoDir: string): RepoGroundingFacts {
       }
     }
 
-    if (SEED_FILE_PATTERN.test(relPath) || (hasStaticArrayExport && !appVars.size)) {
+    if (
+      !IGNORED_GROUNDING_PATH_PATTERN.test(relPath) &&
+      (SEED_FILE_PATTERN.test(relPath) || (hasStaticArrayExport && !appVars.size)) &&
+      blankedCode.length <= MAX_SEED_FILE_CHARS
+    ) {
       seedDataFiles.push({
         file: relPath,
         wrappedSource: formatFullFile(blankedCode, delimiter),

@@ -368,4 +368,75 @@ describe('drafts step', () => {
       },
     ]);
   });
+
+  it('retries once on JSON parse error and skips finding on repeated parse error or 503 while continuing', async () => {
+    const repoDir = makeTempDir('authz-draft-resilience-repo-');
+    const outDir = makeTempDir('authz-draft-resilience-out-');
+
+    const finding2: VerifiedFinding = {
+      ...VERIFIED_FINDING,
+      route: 'POST /invoices',
+      cwe: 'CWE-862',
+    };
+    const finding3: VerifiedFinding = {
+      ...VERIFIED_FINDING,
+      route: 'DELETE /invoices/:id',
+    };
+
+    const rules: OwnershipRule[] = [
+      {
+        ...SAMPLE_RULES[0],
+        routes: ['GET /invoices/:id', 'POST /invoices', 'DELETE /invoices/:id'],
+      },
+    ];
+
+    let callNum = 0;
+    const fakeFetch: typeof fetch = async () => {
+      callNum++;
+      // Finding 1: malformed JSON once, then valid JSON on retry
+      if (callNum === 1) {
+        return new Response(
+          JSON.stringify({ choices: [{ message: { content: '{bad json' } }] }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (callNum === 2) {
+        return okResponse({
+          testCode: 'test("finding 1 ok", () => {});',
+          assumptions: ['App exported'],
+          explanation: 'Missing owner check.',
+          suggestedFix: 'Check ownerId.',
+        });
+      }
+      // Finding 2: HTTP 503
+      if (callNum === 3) {
+        return new Response('Service Unavailable', { status: 503 });
+      }
+      // Finding 3: succeeds
+      return okResponse({
+        testCode: 'test("finding 3 ok", () => {});',
+        assumptions: ['App exported'],
+        explanation: 'Missing owner check.',
+        suggestedFix: 'Check ownerId.',
+      });
+    };
+
+    const result = await generateDrafts(
+      [VERIFIED_FINDING, finding2, finding3],
+      rules,
+      repoDir,
+      outDir,
+      FAKE_CONFIG,
+      { fetchFn: fakeFetch, maxRetries: 0, baseDelayMs: 1 },
+    );
+
+    expect(result.drafts).toHaveLength(2);
+    expect(result.drafts.map((d) => d.route)).toEqual([
+      'GET /invoices/:id',
+      'DELETE /invoices/:id',
+    ]);
+    expect(result.skipped).toHaveLength(1);
+    expect(result.skipped[0].route).toBe('POST /invoices');
+    expect(result.skipped[0].reason).toMatch(/503/);
+  });
 });

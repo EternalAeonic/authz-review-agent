@@ -173,16 +173,43 @@ export async function generateDrafts(
       },
     };
 
-    const rawOutput = await callChatCompletionsJson(
-      [
-        { role: 'system', content: buildDraftSystemPrompt(facts.delimiter) },
-        { role: 'user', content: JSON.stringify(userPayload) },
-      ],
-      config,
-      options,
-    );
-
-    const parsed = DraftLlmOutputSchema.parse(rawOutput);
+    let parsed: ReturnType<typeof DraftLlmOutputSchema.parse>;
+    try {
+      const systemPrompt = buildDraftSystemPrompt(facts.delimiter);
+      let attempt = 0;
+      while (true) {
+        try {
+          const rawOutput = await callChatCompletionsJson(
+            [
+              { role: 'system', content: systemPrompt },
+              { role: 'user', content: JSON.stringify(userPayload) },
+            ],
+            config,
+            options,
+          );
+          parsed = DraftLlmOutputSchema.parse(rawOutput);
+          break;
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          const isParseOrSchemaError =
+            err?.constructor?.name === 'ZodError' ||
+            err instanceof SyntaxError ||
+            /JSON|Unexpected token|Bad escaped character|unterminated/i.test(msg);
+          if (isParseOrSchemaError && attempt === 0) {
+            attempt++;
+            continue;
+          }
+          throw err;
+        }
+      }
+    } catch (err) {
+      skipped.push({
+        route: finding.route,
+        cwe: finding.cwe,
+        reason: err instanceof Error ? err.message : String(err),
+      });
+      continue;
+    }
     const finalTestCode = formatTestWithHeader(parsed.testCode, parsed.assumptions);
     const syntax = checkSyntaxWithBabel(finalTestCode);
 

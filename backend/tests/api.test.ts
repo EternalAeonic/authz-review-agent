@@ -591,4 +591,104 @@ describe('Express API', () => {
     ).filter((e) => e.type === 'approval' && e.data?.findingId === created.id);
     expect(approvalEvents).toHaveLength(1);
   });
+
+  it('persists analysis findings and ends awaiting_review with partial drafts when one draft fails with 503', async () => {
+    const targetsDir = makeTempDir('authz-partial-draft-targets-');
+    const repoDir = makeSampleRepo(targetsDir);
+    const draftsDir = makeTempDir('authz-partial-draft-out-');
+
+    let draftCall = 0;
+    const fakeFetch: typeof fetch = async (_url, init) => {
+      const body = JSON.parse(String(init?.body)) as {
+        messages: Array<{ role: string; content: string }>;
+      };
+      const sys = body.messages[0].content;
+
+      if (sys.includes('inferring intended authorization')) {
+        return okResponse({
+          rules: [
+            {
+              resource: 'invoices',
+              routes: ['GET /invoices/:id'],
+              ownerField: 'ownerId',
+              policy: 'owner_only',
+              evidence: [{ sourceId: 'src_2', lines: [4, 5] }],
+              question: 'Owner only?',
+            },
+            {
+              resource: 'admin',
+              routes: ['GET /admin/stats'],
+              ownerField: null,
+              policy: 'admin_only',
+              evidence: [{ sourceId: 'src_3', lines: [7, 8] }],
+              question: 'Admin only?',
+            },
+          ],
+        });
+      }
+
+      if (sys.includes('analyzing a single Express route')) {
+        const user = JSON.parse(body.messages[1].content) as {
+          route: { method: string; path: string };
+        };
+        const routeKey = `${user.route.method} ${user.route.path}`;
+        const isInvoice = routeKey === 'GET /invoices/:id';
+        return okResponse({
+          verdict: 'violation',
+          route: routeKey,
+          reason: isInvoice ? 'Missing owner check' : 'Missing admin check',
+          cwe: isInvoice ? 'CWE-639' : 'CWE-862',
+          severity: 'high',
+          confidence: 'high',
+          explanation: 'Missing check.',
+          evidence: {
+            file: 'server.js',
+            startLine: isInvoice ? 4 : 7,
+            endLine: isInvoice ? 6 : 9,
+            snippet: isInvoice
+              ? "app.get('/invoices/:id', auth, (req, res) => {\n  res.json({ id: req.params.id });\n});"
+              : "app.get('/admin/stats', auth, (req, res) => {\n  res.json({ count: 1 });\n});",
+          },
+        });
+      }
+
+      draftCall++;
+      if (draftCall === 1) {
+        return okResponse({
+          testCode: 'test("invoice", () => {});',
+          assumptions: ['App exported'],
+          explanation: 'No owner check.',
+          suggestedFix: 'Check ownerId.',
+        });
+      }
+      return new Response('Service Unavailable', { status: 503 });
+    };
+
+    const { app, orchestrator } = createApp({
+      llmConfig: FAKE_CONFIG,
+      llmOptions: { fetchFn: fakeFetch, maxRetries: 0, baseDelayMs: 1 },
+      targetsDir,
+      draftsBaseDir: draftsDir,
+    });
+
+    const startRes = await request(app).post('/api/runs').send({ repoPath: repoDir });
+    const runId = startRes.body.runId as string;
+    await orchestrator.waitForRun(runId);
+
+    const ev1 = await request(app).get(`/api/runs/${runId}/events`);
+    await request(app)
+      .post(`/api/runs/${runId}/ownership/confirm`)
+      .send({ rules: ev1.body.proposedRules });
+    await orchestrator.waitForRun(runId);
+
+    const ev2 = await request(app).get(`/api/runs/${runId}/events`);
+    expect(ev2.status).toBe(200);
+    expect(ev2.body.status).toBe('awaiting_review');
+    expect(ev2.body.analysisFindings).toHaveLength(2);
+    expect(ev2.body.findings).toHaveLength(2);
+    expect(ev2.body.findings[0].comment.status).toBe('pending');
+    expect(ev2.body.findings[1].comment).toBeNull();
+    expect(ev2.body.skippedDrafts).toHaveLength(1);
+    expect(ev2.body.skippedDrafts[0].route).toBe('GET /admin/stats');
+  });
 });

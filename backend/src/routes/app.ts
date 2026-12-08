@@ -266,6 +266,7 @@ export function createApp(options: CreateAppOptions): AppInstance {
       events: run.events,
       proposedRules: run.proposedRules ?? [],
       findings,
+      analysisFindings: run.analysis?.findings ?? [],
       notChecked: run.analysis?.notChecked ?? [],
       skippedDrafts: run.drafts?.skipped ?? [],
       error: run.error,

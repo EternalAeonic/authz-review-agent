@@ -183,6 +183,15 @@ export class RunOrchestrator {
       );
       if (run.stopped) return;
       run.analysis = analysis;
+
+      // Persist analysis-stage findings immediately so detection is scorable even if drafting fails
+      const findingByRoute = new Map<string, ReturnType<typeof this.store.createFinding>>();
+      for (const finding of analysis.findings) {
+        const stored = this.store.createFinding(run.id, finding);
+        run.findingIds.push(stored.id);
+        findingByRoute.set(`${finding.route}:${finding.cwe}`, stored);
+      }
+      this.store.saveRun(run);
       this.setPlanStep(run, 'analyze_authorization', 'completed');
 
       this.setPlanStep(run, 'draft_tests_and_comments', 'in_progress');
@@ -202,14 +211,13 @@ export class RunOrchestrator {
       if (run.stopped) return;
       run.drafts = drafts;
 
-      const draftByRoute = new Map(drafts.drafts.map((d) => [d.route, d]));
-      for (const finding of analysis.findings) {
-        const stored = this.store.createFinding(
-          run.id,
-          finding,
-          draftByRoute.get(finding.route),
-        );
-        run.findingIds.push(stored.id);
+      for (const draft of drafts.drafts) {
+        const stored = findingByRoute.get(`${draft.route}:${draft.cwe}`);
+        if (stored) {
+          stored.draft = draft;
+          stored.comment = { ...draft.comment, status: 'pending' };
+          this.store.saveFinding(stored);
+        }
       }
 
       this.setPlanStep(run, 'draft_tests_and_comments', 'completed');
