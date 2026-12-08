@@ -8,6 +8,7 @@ import expectedDemoRoutes from './expected-demo-app-routes.json' with { type: 'j
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DEMO_APP_DIR = path.resolve(__dirname, '../../eval/fixtures/demo-app');
+const APP_IN_FN_DIR = path.resolve(__dirname, 'fixtures/app-in-fn');
 
 const tempDirs: string[] = [];
 
@@ -173,5 +174,116 @@ describe('analyzer', () => {
     const result = listRoutes(dir);
     expect(result.stats.parsedFiles).toBe(1);
     expect(fs.existsSync(markerFile)).toBe(false);
+  });
+
+  it('follows app passed into an imported function and ignores unrelated app-named params', () => {
+    const result = listRoutes(APP_IN_FN_DIR);
+
+    expect(result.stats).toEqual({
+      parsedFiles: 4,
+      unparsedFiles: 0,
+      totalFiles: 4,
+    });
+
+    expect(result.routes).toEqual([
+      {
+        method: 'GET',
+        path: '/ping',
+        file: 'server.js',
+        line: 12,
+        middleware: ['express.json'],
+        handler: '<inline>',
+        notes: '',
+      },
+      {
+        method: 'GET',
+        path: '/home',
+        file: 'routes/index.js',
+        line: 8,
+        middleware: ['express.json'],
+        handler: '<inline>',
+        notes: '',
+      },
+      {
+        method: 'GET',
+        path: '/tutorial/intro',
+        file: 'routes/tutorial.js',
+        line: 6,
+        middleware: ['express.json', 'requireAuth'],
+        handler: '<inline>',
+        notes: '',
+      },
+      {
+        method: 'GET',
+        path: '/late',
+        file: 'server.js',
+        line: 18,
+        middleware: ['express.json', 'afterMiddleware'],
+        handler: '<inline>',
+        notes: '',
+      },
+    ]);
+
+    expect(result.unsupported).toEqual([
+      {
+        file: 'routes/tutorial.js',
+        line: 7,
+        reason: 'Dynamic path in router.get()',
+      },
+    ]);
+  });
+
+  it('follows ESM exported functions and reports unresolvable app calls as unsupported', () => {
+    const dir = makeTempApp({
+      'app.ts': `
+        import express from 'express';
+        import registerDefault, { registerNamed } from './routes';
+        import { externalSetup } from 'some-external-pkg';
+
+        const app = express();
+        const mw = (req: unknown, res: unknown, next: () => void) => next();
+        app.use(mw);
+        registerDefault(app);
+        registerNamed(app);
+        externalSetup(app);
+      `,
+      'routes/index.ts': `
+        import type { Express } from 'express';
+        export default function (a: Express) {
+          a.get('/default-route', (req, res) => {});
+        }
+        export const registerNamed = (b: Express) => {
+          b.post('/named-route', (req, res) => {});
+        };
+      `,
+    });
+
+    const result = listRoutes(dir);
+    expect(result.routes).toEqual([
+      {
+        method: 'GET',
+        path: '/default-route',
+        file: 'routes/index.ts',
+        line: 4,
+        middleware: ['mw'],
+        handler: '<inline>',
+        notes: '',
+      },
+      {
+        method: 'POST',
+        path: '/named-route',
+        file: 'routes/index.ts',
+        line: 7,
+        middleware: ['mw'],
+        handler: '<inline>',
+        notes: '',
+      },
+    ]);
+    expect(result.unsupported).toEqual([
+      expect.objectContaining({
+        file: 'app.ts',
+        line: 11,
+      }),
+    ]);
   });
 });

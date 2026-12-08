@@ -47,6 +47,23 @@ export interface RawUse {
   order: number;
 }
 
+export interface RawAppCall {
+  calleeName: string;
+  argIndex: number;
+  ownerName: string;
+  file: string;
+  line: number;
+  order: number;
+}
+
+export interface FunctionDef {
+  id: string;
+  params: string[];
+  routes: RawRoute[];
+  uses: RawUse[];
+  appCalls: RawAppCall[];
+}
+
 export type UseArg =
   | { kind: 'identifier'; name: string }
   | { kind: 'middleware'; name: string };
@@ -65,5 +82,7 @@ export interface ExtractedFile {
   imports: Map<string, ImportBinding>;
   routes: RawRoute[];
   uses: RawUse[];
+  appCalls: RawAppCall[];
+  functions: Map<string, FunctionDef>;
   unsupported: UnsupportedItem[];
 }

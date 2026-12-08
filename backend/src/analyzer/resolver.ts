@@ -1,5 +1,13 @@
 import path from 'node:path';
-import type { ExtractedFile, RawRoute, RawUse, RouteInfo } from './types.js';
+import type {
+  ExtractedFile,
+  FunctionDef,
+  RawAppCall,
+  RawRoute,
+  RawUse,
+  RouteInfo,
+  UnsupportedItem,
+} from './types.js';
 
 const RESOLVE_EXTENSIONS = [
   '',
@@ -46,6 +54,11 @@ interface RouterRef {
   ownerName: string;
 }
 
+interface FunctionRef {
+  file: string;
+  fnDef: FunctionDef;
+}
+
 function resolveRouterTarget(
   fromFile: string,
   identifierName: string,
@@ -79,18 +92,65 @@ function resolveRouterTarget(
   return null;
 }
 
+function resolveFunctionTarget(
+  fromFile: string,
+  calleeName: string,
+  fileMap: Map<string, ExtractedFile>,
+): FunctionRef | null {
+  const current = fileMap.get(fromFile);
+  if (!current) return null;
+
+  const localFn = current.functions.get(calleeName);
+  if (localFn) {
+    return { file: fromFile, fnDef: localFn };
+  }
+
+  const parts = calleeName.split('.');
+  const rootName = parts[0];
+  const binding = current.imports.get(rootName);
+  if (!binding) return null;
+
+  const targetFile = resolveImportFile(fromFile, binding.source, fileMap);
+  if (!targetFile) return null;
+
+  const target = fileMap.get(targetFile);
+  if (!target) return null;
+
+  let exportedName: string | null = null;
+  if (parts.length === 1) {
+    exportedName =
+      binding.importedName === 'default'
+        ? target.defaultExport
+        : target.namedExports.get(binding.importedName) ?? null;
+  } else if (parts.length === 2 && binding.importedName === 'default') {
+    exportedName = target.namedExports.get(parts[1]) ?? null;
+  }
+
+  if (exportedName) {
+    const targetFn = target.functions.get(exportedName);
+    if (targetFn) {
+      return { file: targetFile, fnDef: targetFn };
+    }
+  }
+
+  return null;
+}
+
 function routerKey(file: string, ownerName: string): string {
   return `${file}#${ownerName}`;
 }
 
-export function resolveMountedRoutes(fileMap: Map<string, ExtractedFile>): RouteInfo[] {
+export function resolveMountedRoutes(fileMap: Map<string, ExtractedFile>): {
+  routes: RouteInfo[];
+  unsupported: UnsupportedItem[];
+} {
   const mountedTargets = new Set<string>();
 
-  for (const extracted of fileMap.values()) {
-    for (const use of extracted.uses) {
+  function collectMounts(file: string, uses: RawUse[]): void {
+    for (const use of uses) {
       for (const arg of use.args) {
         if (arg.kind !== 'identifier') continue;
-        const target = resolveRouterTarget(extracted.file, arg.name, fileMap);
+        const target = resolveRouterTarget(file, arg.name, fileMap);
         if (target) {
           mountedTargets.add(routerKey(target.file, target.ownerName));
         }
@@ -98,42 +158,73 @@ export function resolveMountedRoutes(fileMap: Map<string, ExtractedFile>): Route
     }
   }
 
-  const routes: RouteInfo[] = [];
+  for (const extracted of fileMap.values()) {
+    collectMounts(extracted.file, extracted.uses);
+    for (const fnDef of extracted.functions.values()) {
+      collectMounts(extracted.file, fnDef.uses);
+    }
+  }
 
-  function walkRouter(
-    file: string,
-    ownerName: string,
+  const routes: RouteInfo[] = [];
+  const unsupported: UnsupportedItem[] = [];
+
+  interface WalkableBody {
+    file: string;
+    ownerName: string;
+    visitKey: string;
+    uses: RawUse[];
+    routes: RawRoute[];
+    appCalls: RawAppCall[];
+  }
+
+  function walkBody(
+    body: WalkableBody,
     prefix: string,
     inheritedMiddleware: string[],
     visited: Set<string>,
   ): void {
-    const key = routerKey(file, ownerName);
-    if (visited.has(key)) return;
-
-    const extracted = fileMap.get(file);
-    if (!extracted) return;
+    if (visited.has(body.visitKey)) return;
 
     const nextVisited = new Set(visited);
-    nextVisited.add(key);
+    nextVisited.add(body.visitKey);
 
     type Entry =
       | { kind: 'use'; order: number; data: RawUse }
-      | { kind: 'route'; order: number; data: RawRoute };
+      | { kind: 'route'; order: number; data: RawRoute }
+      | { kind: 'appCall'; order: number; data: RawAppCall };
 
     const entries: Entry[] = [];
-    for (const use of extracted.uses) {
-      if (use.ownerName === ownerName) {
+    for (const use of body.uses) {
+      if (use.ownerName === body.ownerName) {
         entries.push({ kind: 'use', order: use.order, data: use });
       }
     }
-    for (const route of extracted.routes) {
-      if (route.ownerName === ownerName) {
+    for (const route of body.routes) {
+      if (route.ownerName === body.ownerName) {
         entries.push({ kind: 'route', order: route.order, data: route });
+      }
+    }
+    for (const appCall of body.appCalls) {
+      if (appCall.ownerName === body.ownerName) {
+        entries.push({ kind: 'appCall', order: appCall.order, data: appCall });
       }
     }
     entries.sort((a, b) => a.order - b.order);
 
     const activeUses: Array<{ prefix: string | null; middleware: string[] }> = [];
+
+    function middlewareAt(routePath: string | null): string[] {
+      const result = [...inheritedMiddleware];
+      for (const active of activeUses) {
+        if (
+          active.prefix === null ||
+          (routePath !== null && routePath.startsWith(active.prefix))
+        ) {
+          result.push(...active.middleware);
+        }
+      }
+      return result;
+    }
 
     for (const entry of entries) {
       if (entry.kind === 'use') {
@@ -143,7 +234,7 @@ export function resolveMountedRoutes(fileMap: Map<string, ExtractedFile>): Route
 
         for (const arg of use.args) {
           if (arg.kind === 'identifier') {
-            const target = resolveRouterTarget(file, arg.name, fileMap);
+            const target = resolveRouterTarget(body.file, arg.name, fileMap);
             if (target) {
               mountedChildren.push(target);
               continue;
@@ -153,20 +244,20 @@ export function resolveMountedRoutes(fileMap: Map<string, ExtractedFile>): Route
         }
 
         if (mountedChildren.length > 0) {
-          const baseMiddleware = [...inheritedMiddleware];
-          for (const active of activeUses) {
-            if (
-              active.prefix === null ||
-              (use.prefix !== null && use.prefix.startsWith(active.prefix))
-            ) {
-              baseMiddleware.push(...active.middleware);
-            }
-          }
+          const baseMiddleware = middlewareAt(use.prefix);
           const childPrefix = joinUrlPaths(prefix, use.prefix ?? '');
           for (const child of mountedChildren) {
-            walkRouter(
-              child.file,
-              child.ownerName,
+            const childFile = fileMap.get(child.file);
+            if (!childFile) continue;
+            walkBody(
+              {
+                file: child.file,
+                ownerName: child.ownerName,
+                visitKey: routerKey(child.file, child.ownerName),
+                uses: childFile.uses,
+                routes: childFile.routes,
+                appCalls: childFile.appCalls,
+              },
               childPrefix,
               [...baseMiddleware, ...mountMiddleware],
               nextVisited,
@@ -175,24 +266,52 @@ export function resolveMountedRoutes(fileMap: Map<string, ExtractedFile>): Route
         } else if (mountMiddleware.length > 0) {
           activeUses.push({ prefix: use.prefix, middleware: mountMiddleware });
         }
-      } else {
+      } else if (entry.kind === 'route') {
         const route = entry.data;
-        const localMiddleware: string[] = [];
-        for (const active of activeUses) {
-          if (active.prefix === null || route.path.startsWith(active.prefix)) {
-            localMiddleware.push(...active.middleware);
-          }
-        }
-
         routes.push({
           method: route.method,
           path: joinUrlPaths(prefix, route.path),
           file: route.file,
           line: route.line,
-          middleware: [...inheritedMiddleware, ...localMiddleware, ...route.middleware],
+          middleware: [...middlewareAt(route.path), ...route.middleware],
           handler: route.handler,
           notes: route.notes,
         });
+      } else {
+        const appCall = entry.data;
+        const fnRef = resolveFunctionTarget(body.file, appCall.calleeName, fileMap);
+        if (!fnRef || appCall.argIndex >= fnRef.fnDef.params.length) {
+          unsupported.push({
+            file: appCall.file,
+            line: appCall.line,
+            reason: `Unresolvable call passing ${appCall.ownerName} to ${appCall.calleeName}()`,
+          });
+          continue;
+        }
+
+        const boundParam = fnRef.fnDef.params[appCall.argIndex];
+        if (!boundParam) {
+          unsupported.push({
+            file: appCall.file,
+            line: appCall.line,
+            reason: `Non-identifier parameter at index ${appCall.argIndex} in ${appCall.calleeName}()`,
+          });
+          continue;
+        }
+
+        walkBody(
+          {
+            file: fnRef.file,
+            ownerName: boundParam,
+            visitKey: `${fnRef.file}#fn:${fnRef.fnDef.id}:${boundParam}`,
+            uses: fnRef.fnDef.uses,
+            routes: fnRef.fnDef.routes,
+            appCalls: fnRef.fnDef.appCalls,
+          },
+          prefix,
+          middlewareAt(null),
+          nextVisited,
+        );
       }
     }
   }
@@ -201,10 +320,22 @@ export function resolveMountedRoutes(fileMap: Map<string, ExtractedFile>): Route
     for (const ownerName of extracted.routerVars) {
       const key = routerKey(extracted.file, ownerName);
       if (!mountedTargets.has(key)) {
-        walkRouter(extracted.file, ownerName, '', [], new Set());
+        walkBody(
+          {
+            file: extracted.file,
+            ownerName,
+            visitKey: key,
+            uses: extracted.uses,
+            routes: extracted.routes,
+            appCalls: extracted.appCalls,
+          },
+          '',
+          [],
+          new Set(),
+        );
       }
     }
   }
 
-  return routes;
+  return { routes, unsupported };
 }

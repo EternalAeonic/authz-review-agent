@@ -37,11 +37,11 @@ export function listRoutes(dir: string): AnalyzeResult {
     fileMap.set(relPath, extracted);
   }
 
-  const routes = resolveMountedRoutes(fileMap);
+  const resolved = resolveMountedRoutes(fileMap);
 
   return {
-    routes,
-    unsupported,
+    routes: resolved.routes,
+    unsupported: [...unsupported, ...resolved.unsupported],
     stats: {
       parsedFiles,
       unparsedFiles,

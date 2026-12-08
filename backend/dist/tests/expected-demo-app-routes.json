@@ -1,0 +1,58 @@
+[
+    {
+        "method": "GET",
+        "path": "/health",
+        "file": "src/server.js",
+        "line": 9,
+        "middleware": ["express.json"]
+    },
+    {
+        "method": "GET",
+        "path": "/invoices",
+        "file": "src/routes/invoices.js",
+        "line": 7,
+        "middleware": ["express.json", "authenticate"]
+    },
+    {
+        "method": "GET",
+        "path": "/invoices/:id",
+        "file": "src/routes/invoices.js",
+        "line": 11,
+        "middleware": ["express.json", "authenticate"]
+    },
+    {
+        "method": "DELETE",
+        "path": "/invoices/:id",
+        "file": "src/routes/invoices.js",
+        "line": 17,
+        "middleware": ["express.json", "authenticate"]
+    },
+    {
+        "method": "GET",
+        "path": "/users/me",
+        "file": "src/routes/users.js",
+        "line": 7,
+        "middleware": ["express.json", "authenticate"]
+    },
+    {
+        "method": "PUT",
+        "path": "/users/:id",
+        "file": "src/routes/users.js",
+        "line": 11,
+        "middleware": ["express.json", "authenticate"]
+    },
+    {
+        "method": "GET",
+        "path": "/admin/users",
+        "file": "src/routes/admin.js",
+        "line": 7,
+        "middleware": ["express.json", "authenticate", "requireAdmin"]
+    },
+    {
+        "method": "GET",
+        "path": "/admin/invoices",
+        "file": "src/routes/admin.js",
+        "line": 11,
+        "middleware": ["express.json", "authenticate"]
+    }
+]

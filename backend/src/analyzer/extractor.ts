@@ -2,7 +2,9 @@ import _traverse from '@babel/traverse';
 import * as t from '@babel/types';
 import type {
   ExtractedFile,
+  FunctionDef,
   ImportBinding,
+  RawAppCall,
   RawRoute,
   RawUse,
   UnsupportedItem,
@@ -135,6 +137,10 @@ function recordRequireBindings(
   }
 }
 
+function extractParamNames(fnNode: t.Function): string[] {
+  return fnNode.params.map((p) => (t.isIdentifier(p) ? p.name : ''));
+}
+
 export function extractFile(ast: t.File, file: string): ExtractedFile {
   const routerVars = new Set<string>();
   let defaultExport: string | null = null;
@@ -142,8 +148,54 @@ export function extractFile(ast: t.File, file: string): ExtractedFile {
   const imports = new Map<string, ImportBinding>();
   const routes: RawRoute[] = [];
   const uses: RawUse[] = [];
+  const appCalls: RawAppCall[] = [];
+  const functions = new Map<string, FunctionDef>();
   const unsupported: UnsupportedItem[] = [];
   let orderCounter = 0;
+  let fnCounter = 0;
+
+  const fnStack: FunctionDef[] = [];
+  const trackedFnNodes = new WeakMap<t.Node, FunctionDef>();
+
+  function activeScope(): {
+    owners: Set<string>;
+    routes: RawRoute[];
+    uses: RawUse[];
+    appCalls: RawAppCall[];
+  } {
+    const currentFn = fnStack[fnStack.length - 1];
+    if (currentFn) {
+      return {
+        owners: new Set(currentFn.params.filter((p) => p.length > 0)),
+        routes: currentFn.routes,
+        uses: currentFn.uses,
+        appCalls: currentFn.appCalls,
+      };
+    }
+    return {
+      owners: routerVars,
+      routes,
+      uses,
+      appCalls,
+    };
+  }
+
+  function registerFunction(fnNode: t.Function, preferredId?: string): FunctionDef {
+    const existing = trackedFnNodes.get(fnNode);
+    if (existing) return existing;
+
+    const id = preferredId ?? (t.isFunctionDeclaration(fnNode) && fnNode.id ? fnNode.id.name : `#fn${fnCounter++}`);
+    const fnDef: FunctionDef = {
+      id,
+      params: extractParamNames(fnNode),
+      routes: [],
+      uses: [],
+      appCalls: [],
+    };
+    functions.set(id, fnDef);
+    trackedFnNodes.set(fnNode, fnDef);
+    return fnDef;
+  }
 
   function recordRouteCall(
     ownerName: string,
@@ -172,7 +224,7 @@ export function extractFile(ast: t.File, file: string): ExtractedFile {
     const handler = flatNames[flatNames.length - 1];
     const middleware = flatNames.slice(0, -1);
 
-    routes.push({
+    activeScope().routes.push({
       ownerName,
       method: method.toUpperCase(),
       path: routePath,
@@ -196,7 +248,7 @@ export function extractFile(ast: t.File, file: string): ExtractedFile {
     if (!t.isIdentifier(calleeNode.callee.object)) return false;
 
     const ownerName = calleeNode.callee.object.name;
-    if (!routerVars.has(ownerName)) return false;
+    if (!activeScope().owners.has(ownerName)) return false;
 
     const line = calleeNode.loc?.start.line ?? 1;
     const firstArg = calleeNode.arguments[0];
@@ -232,6 +284,62 @@ export function extractFile(ast: t.File, file: string): ExtractedFile {
       }
     },
 
+    FunctionDeclaration: {
+      enter(path) {
+        if (
+          path.parentPath.isProgram() ||
+          path.parentPath.isExportDefaultDeclaration() ||
+          path.parentPath.isExportNamedDeclaration()
+        ) {
+          const fnDef = registerFunction(path.node);
+          fnStack.push(fnDef);
+        }
+      },
+      exit(path) {
+        const fnDef = trackedFnNodes.get(path.node);
+        if (fnDef && fnStack[fnStack.length - 1] === fnDef) {
+          fnStack.pop();
+        }
+      },
+    },
+
+    'FunctionExpression|ArrowFunctionExpression': {
+      enter(path) {
+        const parent = path.parentPath;
+        if (!parent) return;
+        if (parent.isExportDefaultDeclaration()) {
+          const fnDef = registerFunction(path.node as t.Function, '#default');
+          defaultExport = fnDef.id;
+          fnStack.push(fnDef);
+          return;
+        }
+        if (parent.isVariableDeclarator() && t.isIdentifier(parent.node.id)) {
+          const grand = parent.parentPath?.parentPath;
+          if (grand && (grand.isProgram() || grand.isExportNamedDeclaration())) {
+            const fnDef = registerFunction(path.node as t.Function, parent.node.id.name);
+            fnStack.push(fnDef);
+            return;
+          }
+        }
+        if (
+          parent.isAssignmentExpression() &&
+          t.isMemberExpression(parent.node.left) &&
+          t.isIdentifier(parent.node.left.object, { name: 'module' }) &&
+          t.isIdentifier(parent.node.left.property, { name: 'exports' })
+        ) {
+          const fnDef = registerFunction(path.node as t.Function, '#default');
+          defaultExport = fnDef.id;
+          fnStack.push(fnDef);
+        }
+      },
+      exit(path) {
+        const fnDef = trackedFnNodes.get(path.node);
+        if (fnDef && fnStack[fnStack.length - 1] === fnDef) {
+          fnStack.pop();
+        }
+      },
+    },
+
     VariableDeclarator(path) {
       const { id, init } = path.node;
       if (t.isIdentifier(id) && isRouterInit(init)) {
@@ -250,19 +358,33 @@ export function extractFile(ast: t.File, file: string): ExtractedFile {
     },
 
     ExportDefaultDeclaration(path) {
-      if (t.isIdentifier(path.node.declaration)) {
-        defaultExport = path.node.declaration.name;
+      const decl = path.node.declaration;
+      if (t.isIdentifier(decl)) {
+        defaultExport = decl.name;
+      } else if (t.isFunctionDeclaration(decl)) {
+        const fnDef = registerFunction(decl, decl.id?.name ?? '#default');
+        defaultExport = fnDef.id;
       }
     },
 
     ExportNamedDeclaration(path) {
       if (t.isVariableDeclaration(path.node.declaration)) {
         for (const decl of path.node.declaration.declarations) {
-          if (t.isIdentifier(decl.id) && isRouterInit(decl.init)) {
-            routerVars.add(decl.id.name);
-            namedExports.set(decl.id.name, decl.id.name);
+          if (t.isIdentifier(decl.id)) {
+            if (isRouterInit(decl.init)) {
+              routerVars.add(decl.id.name);
+              namedExports.set(decl.id.name, decl.id.name);
+            } else if (
+              t.isArrowFunctionExpression(decl.init) ||
+              t.isFunctionExpression(decl.init)
+            ) {
+              namedExports.set(decl.id.name, decl.id.name);
+            }
           }
         }
+      } else if (t.isFunctionDeclaration(path.node.declaration) && path.node.declaration.id) {
+        const name = path.node.declaration.id.name;
+        namedExports.set(name, name);
       }
       for (const spec of path.node.specifiers) {
         if (t.isExportSpecifier(spec) && t.isIdentifier(spec.exported)) {
@@ -293,125 +415,174 @@ export function extractFile(ast: t.File, file: string): ExtractedFile {
     CallExpression(path) {
       const node = path.node;
       const line = node.loc?.start.line ?? 1;
+      const scope = activeScope();
 
-      if (!t.isMemberExpression(node.callee)) return;
-
-      // Flag dynamic method calls on known routers, e.g. router[method](...)
-      if (node.callee.computed && t.isIdentifier(node.callee.object) && routerVars.has(node.callee.object.name)) {
-        unsupported.push({ file, line, reason: 'Dynamic method call on router/app' });
-        return;
-      }
-
-      if (!t.isIdentifier(node.callee.property)) return;
-      const propName = node.callee.property.name;
-
-      // Detect finale-rest / epilogue auto-generated routes
-      if (
-        (propName === 'resource' || propName === 'auto') &&
-        t.isIdentifier(node.callee.object) &&
-        /finale|epilogue/i.test(node.callee.object.name)
-      ) {
-        unsupported.push({ file, line, reason: `Auto-generated routes via ${node.callee.object.name}.${propName}` });
-        return;
-      }
-
-      // Handle chained .route('/x').get(...).post(...) from the outermost call only
-      if (HTTP_METHODS.has(propName) && !t.isIdentifier(node.callee.object)) {
-        // Only process at the top of the chain (avoid double-processing inner calls)
+      if (t.isMemberExpression(node.callee)) {
+        // Flag dynamic method calls on known routers, e.g. router[method](...)
         if (
-          t.isMemberExpression(path.parent) &&
-          path.parent.object === node &&
-          t.isIdentifier(path.parent.property) &&
-          HTTP_METHODS.has(path.parent.property.name)
+          node.callee.computed &&
+          t.isIdentifier(node.callee.object) &&
+          scope.owners.has(node.callee.object.name)
         ) {
+          unsupported.push({ file, line, reason: 'Dynamic method call on router/app' });
           return;
         }
 
-        const chainCalls: Array<{ method: string; args: t.Node[]; line: number }> = [];
-        let cursor: t.Expression = node;
-        while (
-          t.isCallExpression(cursor) &&
-          t.isMemberExpression(cursor.callee) &&
-          t.isIdentifier(cursor.callee.property) &&
-          HTTP_METHODS.has(cursor.callee.property.name)
-        ) {
-          chainCalls.unshift({
-            method: cursor.callee.property.name,
-            args: cursor.arguments,
-            line: cursor.callee.property.loc?.start.line ?? cursor.loc?.start.line ?? line,
-          });
-          cursor = cursor.callee.object;
-        }
+        if (t.isIdentifier(node.callee.property)) {
+          const propName = node.callee.property.name;
 
-        if (t.isCallExpression(cursor) && processRouteChain(cursor, chainCalls)) {
-          return;
-        }
-      }
-
-      if (!t.isIdentifier(node.callee.object)) return;
-      const ownerName = node.callee.object.name;
-      if (!routerVars.has(ownerName)) return;
-
-      if (HTTP_METHODS.has(propName)) {
-        const firstArg = node.arguments[0];
-        if (!firstArg) {
-          unsupported.push({ file, line, reason: `Missing path in ${ownerName}.${propName}()` });
-          return;
-        }
-        const routePath = getStaticString(firstArg);
-        if (routePath === null) {
-          unsupported.push({ file, line, reason: `Dynamic path in ${ownerName}.${propName}()` });
-          return;
-        }
-        recordRouteCall(ownerName, propName, routePath, node.arguments.slice(1), line);
-        return;
-      }
-
-      if (propName === 'use') {
-        if (node.arguments.length === 0) return;
-
-        let prefix: string | null = null;
-        let argStart = 0;
-
-        const firstArg = node.arguments[0];
-        const maybePrefix = getStaticString(firstArg);
-        if (maybePrefix !== null) {
-          prefix = maybePrefix;
-          argStart = 1;
-        } else if (
-          t.isTemplateLiteral(firstArg) ||
-          t.isBinaryExpression(firstArg) ||
-          t.isRegExpLiteral(firstArg)
-        ) {
-          unsupported.push({ file, line, reason: `Dynamic prefix in ${ownerName}.use()` });
-          return;
-        }
-
-        const useArgs: UseArg[] = [];
-        for (const arg of node.arguments.slice(argStart)) {
-          if (t.isSpreadElement(arg)) {
-            unsupported.push({ file, line, reason: `Spread argument in ${ownerName}.use()` });
+          // Detect finale-rest / epilogue auto-generated routes
+          if (
+            (propName === 'resource' || propName === 'auto') &&
+            t.isIdentifier(node.callee.object) &&
+            /finale|epilogue/i.test(node.callee.object.name)
+          ) {
+            unsupported.push({
+              file,
+              line,
+              reason: `Auto-generated routes via ${node.callee.object.name}.${propName}`,
+            });
             return;
           }
-          if (t.isIdentifier(arg)) {
-            useArgs.push({ kind: 'identifier', name: arg.name });
-            continue;
+
+          // Handle chained .route('/x').get(...).post(...) from the outermost call only
+          if (HTTP_METHODS.has(propName) && !t.isIdentifier(node.callee.object)) {
+            if (
+              t.isMemberExpression(path.parent) &&
+              path.parent.object === node &&
+              t.isIdentifier(path.parent.property) &&
+              HTTP_METHODS.has(path.parent.property.name)
+            ) {
+              return;
+            }
+
+            const chainCalls: Array<{ method: string; args: t.Node[]; line: number }> = [];
+            let cursor: t.Expression = node;
+            while (
+              t.isCallExpression(cursor) &&
+              t.isMemberExpression(cursor.callee) &&
+              t.isIdentifier(cursor.callee.property) &&
+              HTTP_METHODS.has(cursor.callee.property.name)
+            ) {
+              chainCalls.unshift({
+                method: cursor.callee.property.name,
+                args: cursor.arguments,
+                line: cursor.callee.property.loc?.start.line ?? cursor.loc?.start.line ?? line,
+              });
+              cursor = cursor.callee.object;
+            }
+
+            if (t.isCallExpression(cursor) && processRouteChain(cursor, chainCalls)) {
+              return;
+            }
           }
-          const res = describeCallable(arg, file, line, unsupported);
-          if (!res.ok) return;
-          for (const name of res.items) {
-            useArgs.push({ kind: 'middleware', name });
+
+          if (t.isIdentifier(node.callee.object) && scope.owners.has(node.callee.object.name)) {
+            const ownerName = node.callee.object.name;
+
+            if (HTTP_METHODS.has(propName)) {
+              const firstArg = node.arguments[0];
+              if (!firstArg) {
+                unsupported.push({
+                  file,
+                  line,
+                  reason: `Missing path in ${ownerName}.${propName}()`,
+                });
+                return;
+              }
+              const routePath = getStaticString(firstArg);
+              if (routePath === null) {
+                unsupported.push({
+                  file,
+                  line,
+                  reason: `Dynamic path in ${ownerName}.${propName}()`,
+                });
+                return;
+              }
+              recordRouteCall(ownerName, propName, routePath, node.arguments.slice(1), line);
+              return;
+            }
+
+            if (propName === 'use') {
+              if (node.arguments.length === 0) return;
+
+              let prefix: string | null = null;
+              let argStart = 0;
+
+              const firstArg = node.arguments[0];
+              const maybePrefix = getStaticString(firstArg);
+              if (maybePrefix !== null) {
+                prefix = maybePrefix;
+                argStart = 1;
+              } else if (
+                t.isTemplateLiteral(firstArg) ||
+                t.isBinaryExpression(firstArg) ||
+                t.isRegExpLiteral(firstArg)
+              ) {
+                unsupported.push({ file, line, reason: `Dynamic prefix in ${ownerName}.use()` });
+                return;
+              }
+
+              const useArgs: UseArg[] = [];
+              for (const arg of node.arguments.slice(argStart)) {
+                if (t.isSpreadElement(arg)) {
+                  unsupported.push({
+                    file,
+                    line,
+                    reason: `Spread argument in ${ownerName}.use()`,
+                  });
+                  return;
+                }
+                if (t.isIdentifier(arg)) {
+                  useArgs.push({ kind: 'identifier', name: arg.name });
+                  continue;
+                }
+                const res = describeCallable(arg, file, line, unsupported);
+                if (!res.ok) return;
+                for (const name of res.items) {
+                  useArgs.push({ kind: 'middleware', name });
+                }
+              }
+
+              scope.uses.push({
+                ownerName,
+                prefix,
+                args: useArgs,
+                file,
+                line,
+                order: orderCounter++,
+              });
+              return;
+            }
+
+            // Other methods on app/router (e.g. app.listen, app.set) are not app-passing calls
+            return;
           }
         }
+      }
 
-        uses.push({
-          ownerName,
-          prefix,
-          args: useArgs,
-          file,
-          line,
-          order: orderCounter++,
-        });
+      // Detect calls passing a known app/router owner into a function: someFn(app, ...)
+      for (let i = 0; i < node.arguments.length; i++) {
+        const arg = node.arguments[i];
+        if (t.isIdentifier(arg) && scope.owners.has(arg.name)) {
+          const calleeName = getDottedName(node.callee);
+          if (!calleeName) {
+            unsupported.push({
+              file,
+              line,
+              reason: `Unresolvable call passing ${arg.name}`,
+            });
+            continue;
+          }
+          scope.appCalls.push({
+            calleeName,
+            argIndex: i,
+            ownerName: arg.name,
+            file,
+            line,
+            order: orderCounter++,
+          });
+        }
       }
     },
   });
@@ -424,6 +595,8 @@ export function extractFile(ast: t.File, file: string): ExtractedFile {
     imports,
     routes,
     uses,
+    appCalls,
+    functions,
     unsupported,
   };
 }
