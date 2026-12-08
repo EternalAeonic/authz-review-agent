@@ -8,3 +8,4 @@ node_modules/
 ownership-rules*.json
 *.tsbuildinfo
 .vite/
+*.local
