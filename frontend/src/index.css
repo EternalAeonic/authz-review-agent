@@ -1,1 +1,75 @@
 @import "tailwindcss";
+
+:root {
+  color-scheme: dark;
+}
+
+body {
+  background-color: #0a0e1a;
+  color: #e2e8f0;
+  font-size: 14px;
+}
+
+.cyber-bg {
+  position: relative;
+  min-height: 100vh;
+  background-color: #0a0e1a;
+  background-image:
+    linear-gradient(to right, rgba(34, 211, 238, 0.05) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(34, 211, 238, 0.05) 1px, transparent 1px);
+  background-size: 8px 8px;
+}
+
+.cyber-scanlines {
+  pointer-events: none;
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  background: repeating-linear-gradient(
+    to bottom,
+    rgba(0, 0, 0, 0) 0px,
+    rgba(0, 0, 0, 0) 2px,
+    rgba(0, 0, 0, 0.16) 3px,
+    rgba(0, 0, 0, 0.16) 4px
+  );
+}
+
+.pixel-card {
+  background-color: #0f172a;
+  border: 2px solid #1e293b;
+  box-shadow:
+    0 -2px 0 0 #0a0e1a,
+    0 2px 0 0 #0a0e1a,
+    -2px 0 0 0 #0a0e1a,
+    2px 0 0 0 #0a0e1a,
+    0 0 0 2px #1e293b;
+}
+
+.font-cyber-mono {
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+
+.pixel-svg {
+  image-rendering: pixelated;
+  shape-rendering: crispEdges;
+}
+
+@keyframes cyber-blink {
+  0%, 49% {
+    opacity: 1;
+  }
+  50%, 100% {
+    opacity: 0.35;
+  }
+}
+
+.status-dot-blink {
+  animation: cyber-blink 1.8s steps(2, start) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .status-dot-blink,
+  .animate-spin {
+    animation: none !important;
+  }
+}
